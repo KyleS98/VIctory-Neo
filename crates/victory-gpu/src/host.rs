@@ -605,7 +605,11 @@ pub(crate) fn references(object: &impl Interface) -> u32 {
 /// names any more (copies of windows of title memory, staging buffers,
 /// host copies of textures the title fills).
 /// `VICTORY_SWEEP=0` keeps everything, as before.
-fn sweep() {
+///
+/// `settle`: how long the submitting thread waited for the card to make a
+/// moment with nothing in the air for it (`None`: it did not), told with
+/// the sweep's own time when the two come to 8 ms or more.
+fn sweep(settle: Option<std::time::Duration>) {
     // The in-place probe and census, if asked for (`VICTORY_INPLACE_PROBE`).
     crate::inplace::tick();
     static ON: OnceLock<bool> = OnceLock::new();
@@ -641,18 +645,22 @@ fn sweep() {
     // A sweep that held a frame up says so (the long frames' lines are of the same target):
     // it runs before a submission starts, on the thread the frame waits for.
     let took = began.elapsed();
-    if took.as_millis() >= 8 {
+    let settled = settle.unwrap_or_default();
+    if (took + settled).as_millis() >= 8 {
         static SAID: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
         if SAID.fetch_add(1, Ordering::Relaxed) < 200 {
             let ms = |d: std::time::Duration| d.as_secs_f64() * 1e3;
             tracing::info!(
                 target: "victory_gpu::long_frame",
-                "the sweep of every second took {:.1} ms on the submitting thread: {:.1} before the three lettings-go (the PC's memory asked, blocks, the pipeline library), {:.1} copies of title memory, {:.1} staging of textures, {:.1} host copies of textures",
+                "the sweep of every second took {:.1} ms on the submitting thread (and {:.1} ms settling the flights for it{}): {:.1} before the three lettings-go (the PC's memory asked, blocks, the pipeline library), {:.1} copies of title memory, {:.1} staging of textures, {:.1} host copies of textures ({} looks over the textures cut short so far, VICTORY_TEXTURE_SWEEP_MS)",
                 ms(took),
+                ms(settled),
+                if settle.is_some() { "" } else { ": none, swept behind them" },
                 ms(parts[0] - began),
                 ms(shadows),
                 ms(textures - shadows),
-                ms(took - (parts[0] - began) - textures)
+                ms(took - (parts[0] - began) - textures),
+                crate::resource::WALKS_CUT.load(Ordering::Relaxed)
             );
         }
     }
@@ -3401,11 +3409,33 @@ fn late_exact() -> bool {
 ///
 /// What is left out with it: the look whether the presented frame is black
 /// (diagnostics; it reads the frame back at once). A frame that is saved
-/// or listed is presented the old way. Once every second and a half a
-/// submission settles the flights all the same, for the sweep that lets
-/// idle host objects go (it needs nothing in the air).
+/// or listed is presented the old way. The sweep that lets idle host
+/// objects go runs behind the flights ([`sweep_ahead`]); with
+/// `VICTORY_SWEEP_AHEAD=0`, at each `VICTORY_SWEEP_EVERY_MS` a submission
+/// settles the flights all the same for it.
 pub(crate) fn late_free_present() -> bool {
     late_stage() > 2
+}
+
+/// The sweep of [`late_free_present`] goes on with flights in the air
+/// (on by default; `VICTORY_SWEEP_AHEAD=0`: off, as before): no settle to
+/// make a moment with nothing in the air for it. (Local, from foxhound
+/// 5050708d: upstream VIctory c202260d, on by default as VIctory-NVIDIA
+/// e90c7c88 has it.)
+///
+/// That settle stood the submitting thread until the card had run all it
+/// was given: every 1.5 s while the PC's memory or the card's room is
+/// short ([`Host::sweep_every_ms`]), and in play each one was a stutter.
+///
+/// Why it holds: each part of the sweep lets go only of what no list holds
+/// (a list in the air keeps what it names until it is settled and reset;
+/// spare upload chunks are given back at a list's reset) and drops it by
+/// [`retire`], which waits for the submissions running. With
+/// `VICTORY_UPCOPY_CHECK=1` the settle stays: its look needs the card at
+/// rest.
+fn sweep_ahead() -> bool {
+    static ON: OnceLock<bool> = OnceLock::new();
+    *ON.get_or_init(|| std::env::var_os("VICTORY_SWEEP_AHEAD").is_none_or(|v| v != "0"))
 }
 
 /// The relay's first stage (`VICTORY_RELAY=1`; off by default; it turns
@@ -6861,17 +6891,27 @@ impl Host {
             if upcheck::on() {
                 upcheck::at_rest(self);
             }
-            sweep();
+            sweep(None);
+            SWEPT.store(now_ms(), Ordering::Relaxed);
+        } else if late_free_present()
+            && now_ms() > SWEPT.load(Ordering::Relaxed) + self.sweep_every_ms()
+            && sweep_ahead()
+            && !upcheck::on()
+        {
+            // Behind the flights ([`sweep_ahead`]).
+            sweep(None);
             SWEPT.store(now_ms(), Ordering::Relaxed);
         } else if late_free_present() && now_ms() > SWEPT.load(Ordering::Relaxed) + self.sweep_every_ms() {
             // With the present sent ahead nothing else brings a moment
             // with nothing in the air: one is made for the sweep.
+            let settling = std::time::Instant::now();
             self.settle(&mut submitted, WHY_SYNC);
+            let settled = settling.elapsed();
             settled_for_sweep = true;
             if upcheck::on() {
                 upcheck::at_rest(self);
             }
-            sweep();
+            sweep(Some(settled));
             SWEPT.store(now_ms(), Ordering::Relaxed);
         }
         let behind = late && flying();
