@@ -414,24 +414,90 @@ The two files are `33cba9ddd953f4b6.nvph` (victory.exe, 16 GiB) and
 `33cba9dd3cffeec2.nvph` (leonida.exe, 512 MiB). After the file's pages are
 taken out they stay out: 0 MB in the three minutes of a walk (bg_b.watch).
 
-`--set VICTORY_MEMORY_SAVER=1` (experimental, off; NVIDIA cards) goes after
-both parts ([docs/neo-changes.md](neo-changes.md), item 50):
+`--set VICTORY_MEMORY_SAVER=1` (experimental, off; NVIDIA cards whose
+driver took the switch that turns its background shader work off) takes that
+file out of the process early ([docs/neo-changes.md](neo-changes.md), item
+50). It has one part, `VICTORY_CACHE_FILES_EARLY=1`, which also works by
+itself on any card: the pass over the driver's files comes 5 s after the
+first sweep once no pipeline was made for 5 s (18 to 22 s after the start in
+most runs, 49 and 57 s in two slow starts), not when the PC runs short at
+the world's load.
 
-- `VICTORY_CACHE_FILES_EARLY=1` takes the driver's file out of the process
-  about 15 s after the start instead of when the PC runs short. One smoke
-  run of 150 s (lm_smoke, 1440, flag on): the pass came 14 s after the host
-  was made, 19,721 -> 5,613 MB in the working set in 1.3 s; the file's pages
-  stayed under 100 MB from then on; the peak working set was 27.6 GB and the
-  PC's lowest free memory 16.8 GB (main's bench: 40.1-41.7 GB and 3.7-5.3
-  GB). Commit is not changed by this part.
-- `VICTORY_STREAM_BOUND=1` with `VICTORY_WINDOW_KB=256` and
-  `VICTORY_WINDOW_TAILS=1` (after SandBar-developer/VIctory-SandBar
-  e4142045) cuts the copies of mesh vertex streams to the next texture.
-  In the smoke run the windows held 7.3 GB in 15,558 pieces 140 s in (7.9
-  GB of pool blocks); main's 8.3-8.9 GB were read at its peak, later in
-  longer runs. Commit peaked at 37.9 GB, still rising at the run's end. No
-  run of main beside it: what this part saves in commit and in shared
-  memory is not measured yet.
+Measured on 2 December beside main (c85b5fd2) with one instrument for both
+(`loadwatch.py`: working set, private bytes and the file's pages each
+second), stand1440 of the bench, build 3700d591:
+
+| | Neo main | Neo with the switch | Mandy |
+|---|---|---|---|
+| Peak working set | 40.6-41.8 GB | 29.7-30.7 GB | 30.5 GB |
+| The driver's file in it at that peak | 14,109 MB | 3 MB | 724 MB |
+| The PC's lowest free memory | 3.3-4.1 GB | 14.1-14.6 GB | 17.9 GB |
+| Peak commit (private bytes) | 37.1-38.1 GB | 39.4-39.9 GB | 34.2 GB |
+| PC memory shared with the card, at most | 12.9-13.7 GB | 14.5-15.2 GB | not read |
+| Frame rate in the bench's window | 36.3-36.7 | 35.2-35.8 | (docs/parity.md) |
+| Frame rate from 3 minutes in the world on | 36.9, 36.9 | 36.9, 36.8 | |
+
+(Main: five runs, lm_m1440a, lm_m1440c, j4_m1440, j5_m1440L, j5_m1440L2. The
+switch: j4_on1440, j5_on1440L, j5_on1440L2 and the 150 s j5_faces_on. Mandy:
+one run, lm_mandy. The last row is the two pairs of 480 s.)
+
+- **What it gives**: 10.5 to 11 GB less in the process's working set at the
+  peak, the same as Mandy's, and 10 GB more of the PC's memory free at its
+  lowest. The pass takes 1.2 to 1.4 s on a thread of its own (2.0 s once;
+  19,500 -> 5,500 MB) and the file's pages stay out (under 100 MB for the
+  rest of every run). The hand-back for a PC that ran short (about 5 s of
+  emptying where the world loads) does not come. They are pages of a file:
+  Windows takes such pages by itself when memory runs out, so the gain is
+  room for other programs and no emptying at the load, not a smaller game.
+- **Commit is not lowered; on this PC it is 2 GB higher for the first six
+  minutes.** With 12 GiB or more of the PC's memory free the layer keeps
+  windows of title memory it no longer reads for five minutes, not 10 s
+  (`ram_idle_ms`). Main is under that line while the world loads and the
+  switch never is, so about 200 more windows of 6 MiB stay (1,540-1,625
+  against 1,326-1,420). They go five minutes later: 480 s in, the windows
+  were 1,157 and 1,176 against main's 1,178, commit 35.0 and 35.4 GB
+  against 33.9, shared memory 10.2 and 10.6 GB against 10.1 (j5_m1440L2;
+  the other long run of main reached the world 50 s late and ended before
+  that). A PC of 32 GB or less does not keep them (`limited_host_ram`).
+- **The first three minutes in the world are about 1 frame a second
+  slower at 1440** (35.2 to 35.8 against 36.3 to 36.7 in the bench's
+  window), and the same from then on. Two things, both from where this PC's
+  free memory stands with the switch (14.1 to 14.6 GB). Under 16 GiB free
+  the sweep of every second lets go of host textures whose title memory is
+  unmapped (`host_texture_idle_ms`); it took about 10 ms on the submitting
+  thread 5 to 8 times a run before the hand-back, never in a run of main,
+  and never after it. And the hand-back for the process's size (over 20
+  GB held, a quiet minute) comes about 135 s into the world, inside the
+  window: 3.4 s on its own thread and some 20 s of frames 1.5 ms longer.
+  Main has its hand-back at the load. One run with
+  `VICTORY_HOST_TEXTURE_SWEEP=0` and no hand-back in its window had main's
+  frame rate (36.5, j5_on_ns): one run, so the split between the two is
+  not settled.
+- **4K**: 30.4 and 30.5 against 30.4 and 30.5; 125 and 126 frames over 50
+  ms in the window against 101 and 116 on main and 116 with the switch off
+  (the hand-back's seconds).
+- **With `VICTORY_TEXTURE_POOL=0` and `VICTORY_TEXTURE_MAX=1024`** (two
+  pairs): 36.0 and 36.7 against 37.2 and 36.7; 7 and 10 frames over 50 ms
+  in the window against 2 and 1, single frames of 55 to 118 ms about every
+  15 s between the cutscene's end and the hand-back (the one looked at
+  came 0.3 s after such a sweep, 61 ms of it waiting for the card), and
+  one of 51 ms after it. Peak working set 29.9-30.2 GB against 40.5-40.6.
+- **The picture** is within main's own run-to-run difference (the last four
+  screenshots: 1.7 to 2.3 against main, main against main 1.8 to 2.7), and
+  the faces of the cutscene change from one screenshot to the next 4 s
+  later. No crash, stall print or device lost in the 10 runs of this build
+  with the switch (nor in 9 of the build before it).
+- **Not measured**: a real PC of 16 or 32 GB, AMD and Intel cards, another
+  PC's driver file (this one is 16 GiB; the gain is as large as the file),
+  sessions over 8 minutes.
+
+The stream bound after SandBar-developer/VIctory-SandBar e4142045
+(`VICTORY_STREAM_BOUND=1` with `VICTORY_WINDOW_KB=256` and
+`VICTORY_WINDOW_TAILS=1`) was built with it (8aadcd2e) and taken out again
+(3700d591): in its one run beside main it committed 39.8 GB against 37.7
+and held 14.2 GB of shared memory against 13.4, in 17,004 pieces of 256 KiB
+against 1,600 windows, because each stream address named a window of its
+own.
 
 ## What is not done
 

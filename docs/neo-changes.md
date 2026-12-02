@@ -1500,41 +1500,61 @@ profiler, and A/B switches that flip while the game runs.
     run of the release build: 36.8 frames a second, no failed request, the
     picture within main's own run-to-run difference.
 
-50. **Less memory at the peak, experimental: `VICTORY_MEMORY_SAVER=1`** (2
-    December; off by default; NVIDIA cards). Neo's peak working set was
-    10-11 GB above Mandy's, and most of it is the display driver's shader
-    cache file for `victory.exe` (16 GiB on the test PC, read whole when the
-    device is made), not memory the layer commits
-    ([docs/memory.md](memory.md), "Where the difference to Mandy is"). The
-    umbrella turns on four switches, each usable by itself on any card; a
-    value set by hand (`0` included) always wins:
+50. **Less of the PC's memory in use at the peak, experimental:
+    `VICTORY_MEMORY_SAVER=1`** (2 December; off by default; NVIDIA cards).
+    Neo's peak working set was 10-11 GB above Mandy's, and that is the
+    display driver's shader cache file for `victory.exe` (16 GiB on the test
+    PC, read whole when the device is made), not memory the layer commits
+    ([docs/memory.md](memory.md), "Where the difference to Mandy is", with
+    the table). The umbrella turns on one part, usable by itself on any
+    card; a value set by hand (`0` included) always wins:
     `VICTORY_CACHE_FILES_EARLY=1` takes the driver's files out of the
     process 5 s after the first sweep once no pipeline was made for 5 s
-    (the existing `VICTORY_CACHE_FILES` pass, which waits 90 s and a quiet
+    (the existing `VICTORY_CACHE_FILES` pass waits 90 s and a quiet
     minute), again 30 s after a pass that gave back 512 MB or more, and also
-    from the memory watch while nothing is submitted.
-    `VICTORY_STREAM_BOUND=1` with `VICTORY_WINDOW_KB=256` and
-    `VICTORY_WINDOW_TAILS=1` copies a mesh's vertex stream read through a
-    root view up to the next texture in use (an index of staged textures),
-    not its 4 MiB cell and 2 MiB on; ported from
-    SandBar-developer/VIctory-SandBar e4142045 and 9de6e35f (GPL-3.0), with
-    title buffers left out of the bound and the view bias taken from the
-    address so that no second window is made for it. One start-up line on
-    `victory_gpu::memory` names what is on, what is left out and why.
-    `VICTORY_LIMITED_RAM=1` (a test aid, not under the umbrella) runs a
-    bigger PC with the settings of one of 32 GB or less. Measured so far:
-    one smoke run of 150 s with the umbrella on (1440, DLSS performance,
-    prison cell, RTX 3090 Ti): the start-up line, the driver's file out 14 s
-    after the host was made (19,721 -> 5,613 MB in the working set, 1.3 s on
-    its own thread), the file under 100 MB from then on, the world reached
-    (about 5,000 draws a frame, 25.9-35.2 frames a second in its last 20 s),
-    peak working set 27.6 GB and lowest free memory 16.8 GB (main's bench
-    40.1-41.7 GB and 3.7-5.3 GB), commit 37.9 GB at the end and still
-    rising, no first-chance exception, no device lost, the last screenshot
-    with its people and props whole. Not measured yet: a run of main and of
-    the flag off beside it, frame rate and the picture against main, commit
-    and shared memory of the stream bound (its gain is not shown), 4K, the
-    walk, a 16 GB stand-in, AMD and Intel cards. Tests: the umbrella's rule
-    and line, the early schedule, the next pass, the limited PC, the live
-    index and SandBar's stream tests, the stream ask with the flag off and
-    in buffers, the grid window it names, the view bias from every window.
+    from the memory watch while nothing is submitted. Under the umbrella it
+    is left out on other cards and where the driver's background shader work
+    stays on (a driver that refuses the switch, issue 44, or
+    `VICTORY_D3D12_BACKGROUND=1`): the stalls after early passes in November
+    were that work. One start-up line on `victory_gpu::memory` names what is
+    on, what is left out and why. `VICTORY_LIMITED_RAM=1` (a test aid, not
+    under the umbrella) gives a bigger PC the fixed settings of one of 32 GB
+    or less; the hand-back's lines and the rules that go by free memory stay
+    the PC's own. Measured beside main c85b5fd2 (prison cell, RTX 3090 Ti,
+    63 GB, build 3700d591; 10 runs with the switch, none with a crash, a
+    stall print or a lost device): at 1440 the peak working set 29.7-30.7
+    GB against 40.6-41.8 (Mandy 30.5), the PC's lowest free memory 14.1-14.6
+    GB against 3.3-4.1, the pass 18 to 22 s after the start in 1.2-1.4 s,
+    no hand-back for a PC that ran short. What it costs on this PC: peak
+    commit 39.4-39.9 GB against 37.1-38.1 and 1.2-1.5 GB more shared memory
+    for the first six minutes (with 12 GiB free the layer keeps idle windows
+    of title memory five minutes; equal at 480 s); 35.2-35.8 frames a second
+    against 36.3-36.7 in the bench's window and 36.8-36.9 against 36.9 from
+    three minutes in the world on (under 16 GiB free the sweep lets go of
+    host textures, and the hand-back for the process's size falls in the
+    window); 4K the same (30.4, 30.5 against 30.4, 30.5); with
+    `VICTORY_TEXTURE_POOL=0` and `VICTORY_TEXTURE_MAX=1024` 36.0 and 36.7
+    against 37.2 and 36.7, with 7 and 10 frames over 50 ms in the window
+    against 2 and 1. With the switch off: 36.5 against main's 36.5 at 1440
+    and 30.5 against 30.5 and 30.4 at 4K, the same windows and commit, no
+    line of the saver. The picture within main's run-to-run difference in
+    every pair; the cutscene's faces change between screenshots 4 s apart.
+    Not measured: a real PC of 16 or 32 GB, AMD and Intel cards, another
+    PC's driver file, sessions over 8 minutes. **Built with it and taken
+    out again: the stream bound** (`VICTORY_STREAM_BOUND=1` with
+    `VICTORY_WINDOW_KB=256` and `VICTORY_WINDOW_TAILS=1`; commit 8aadcd2e, a
+    port of SandBar-developer/VIctory-SandBar e4142045 and 9de6e35f,
+    GPL-3.0; reverted in 3700d591): a mesh's vertex stream read through a
+    root view copied up to the next texture in use, not its 4 MiB cell and 2
+    MiB on. In its one run beside main it committed 39.8 GB against 37.7
+    and held 14.2 GB of shared memory against 13.4, in 17,004 pieces of 256
+    KiB against 1,600 windows. What a second try needs: a stream ask takes
+    a window that already holds its range (`lookup(address, len, true)`, the
+    rule of `find_any`), since each stream address named a window of its
+    own and one model's memory was copied many times; index entries of
+    textures leave when the title frees or unmaps their memory, not only
+    when the resource goes (a stale start cuts a stream short); a root UAV
+    and a root SRV at one address outside title buffers share one copy
+    again; the bound stays idle on the 4 MiB grid, where it can only add a
+    second window. Tests: the umbrella's rule and line, the cards it is left
+    out on, the early schedule, the next pass, the limited PC.
