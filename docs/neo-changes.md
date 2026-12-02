@@ -1527,7 +1527,7 @@ profiler, and A/B switches that flip while the game runs.
     prison cell, RTX 3090 Ti): the start-up line, the driver's file out 14 s
     after the host was made (19,721 -> 5,613 MB in the working set, 1.3 s on
     its own thread), the file under 100 MB from then on, the world reached
-    (about 5,000 draws a frame, 31-35 frames a second in its last seconds),
+    (about 5,000 draws a frame, 25.9-35.2 frames a second in its last 20 s),
     peak working set 27.6 GB and lowest free memory 16.8 GB (main's bench
     40.1-41.7 GB and 3.7-5.3 GB), commit 37.9 GB at the end and still
     rising, no first-chance exception, no device lost, the last screenshot
