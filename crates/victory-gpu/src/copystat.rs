@@ -1002,10 +1002,13 @@ fn log_memory() {
     tracing::info!(
         "memory, windows: the {:.0} MB of windows lie over {:.0} MB of title memory (the rest is \
          memory that is in more than one window, and is copied once for each); host lists never \
-         reset since they were made: {}",
+         reset since they were made: {}; stream asks bounded {}, with no texture near {} \
+         (VICTORY_STREAM_BOUND)",
         mb(copies[3]),
         mb(crate::shadow::window_cover()),
         lists[3],
+        crate::shadow::STREAM_ASKS[0].load(Relaxed),
+        crate::shadow::STREAM_ASKS[1].load(Relaxed),
     );
 }
 
