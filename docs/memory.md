@@ -389,6 +389,50 @@ background work is now off on NVIDIA cards and that file is never opened:
 Not done: keeping the title from ending itself after a long frame. It is the
 title's own check, on its render thread after the present returns.
 
+## Where the difference to Mandy is
+
+Neo's peak working set was 10-11 GB above Mandy's in the bench (prison cell,
+Series X, 1440, RTX 3090 Ti, 63 GB). Most of that is not memory the layer
+commits: it is NVIDIA's shader cache file for the executable's name, mapped
+into the process and read whole when the device is made. Figures from
+earlier logs (runs named), not one controlled pair:
+
+| Region | Neo main | Mandy | How measured |
+|---|---|---|---|
+| Peak working set (bench "peak MB") | 40.1-41.7 GB | 29.6-30.2 GB | bench-results.tsv |
+| Working set at the menu, 12-45 s in | 18.1-20.9 GB | 6.0-6.5 GB | ds_neo98, bp_n4k, fj_m1440 (.mem) |
+| Growth through the world's load | +20.5 to +23 GB | +23.1 to +23.6 GB | same files |
+| Driver cache file in the working set | 14,094 of 16,384 MB from 13 s in | at most 512 MB | bg_b.watch; file sizes in DXCache |
+| Peak working set without that file | about 26.8 GB | about 29 GB | bg_b.watch at the peak |
+| PC memory shared with the card | 12.0-13.5 GB | 11.4 GB | each log's DXGI line |
+| - windows of title memory | 8.3-8.9 GB (1,340-1,400 of 6 MiB) | 7.3 GB | shared census; Mandy's census |
+| - texture staging blocks | 0.83-0.90 GB | 1.2 GB | same |
+| - upload and scratch | 1.0 + 0.77 GB | 0.32 + 0.06 GB | same |
+| Commit (private bytes) at the peak | 33.2-36.6 GB | not logged | not comparable yet |
+
+The two files are `33cba9ddd953f4b6.nvph` (victory.exe, 16 GiB) and
+`33cba9dd3cffeec2.nvph` (leonida.exe, 512 MiB). After the file's pages are
+taken out they stay out: 0 MB in the three minutes of a walk (bg_b.watch).
+
+`--set VICTORY_MEMORY_SAVER=1` (experimental, off; NVIDIA cards) goes after
+both parts ([docs/neo-changes.md](neo-changes.md), item 50):
+
+- `VICTORY_CACHE_FILES_EARLY=1` takes the driver's file out of the process
+  about 15 s after the start instead of when the PC runs short. One smoke
+  run of 150 s (lm_smoke, 1440, flag on): the pass came 14 s after the host
+  was made, 19,721 -> 5,613 MB in the working set in 1.3 s; the file's pages
+  stayed under 100 MB from then on; the peak working set was 27.6 GB and the
+  PC's lowest free memory 16.8 GB (main's bench: 40.1-41.7 GB and 3.7-5.3
+  GB). Commit is not changed by this part.
+- `VICTORY_STREAM_BOUND=1` with `VICTORY_WINDOW_KB=256` and
+  `VICTORY_WINDOW_TAILS=1` (after SandBar-developer/VIctory-SandBar
+  e4142045) cuts the copies of mesh vertex streams to the next texture.
+  In the smoke run the windows held 7.3 GB in 15,558 pieces 140 s in (7.9
+  GB of pool blocks); main's 8.3-8.9 GB were read at its peak, later in
+  longer runs. Commit peaked at 37.9 GB, still rising at the run's end. No
+  run of main beside it: what this part saves in commit and in shared
+  memory is not measured yet.
+
 ## What is not done
 
 - **Commit is not lowered.** The hand-back frees memory, not commit: a PC
