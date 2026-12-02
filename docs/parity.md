@@ -190,6 +190,36 @@ spread. What the table does show beyond the spread is memory: Mandy's working se
 Neo's and its card memory about 2.5 GB smaller. Neo's runs left 3.7 to 4.9 GB of the PC's memory free at their
 lowest.
 
+### VICTORY_MEMORY_SAVER beside main (2 December)
+
+"Neo" is neo/main c85b5fd2; "Neo 3700d591" is the saver's code with the switch off or on ("saver" is
+`--set VICTORY_MEMORY_SAVER=1`); "8 GB textures" is `--set VICTORY_TEXTURE_POOL=0 --set VICTORY_TEXTURE_MAX=1024`.
+The `j5_*L` runs lasted 480 s; their window is the same.
+
+| Run | Build | Scene | fps median | p25 | Readings | Draws a frame | World at (s) | Over 50 ms (per 1,000 frames) | Over 100 ms | Longest (ms) | Card idle / submit wait (ms) | nvidia-smi busy | Peak working set (MB) | Lowest free memory (MB) | Card memory (MB) |
+|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|
+| j4_m1440 | Neo | stand1440 | 36.5 | 36.20 | 18 | 4,885 | 61 | 0 (0.0 of 3,271) | 0 | 45.7 | 1.4 / 0.0 | 95 % | 41,130 | 3,875 | 16,215 |
+| j5_m1440L | Neo | stand1440 | 36.3 | 35.75 | 18 | 4,856 | 108 | 0 (0.0 of 3,251) | 0 | 49.8 | 1.0 / 0.0 | 97 % | 40,629 | 4,084 | 15,927 |
+| j5_m1440L2 | Neo | stand1440 | 36.6 | 36.32 | 18 | 4,894 | 66 | 0 (0.0 of 3,271) | 0 | 48.8 | 1.0 / 0.0 | 95 % | 41,633 | 3,293 | 15,658 |
+| j4_off1440 | Neo 3700d591, saver off | stand1440 | 36.5 | 35.90 | 18 | 4,924 | 57 | 1 (0.3 of 3,292) | 0 | 50.4 | 1.0 / 0.0 | 96 % | 41,437 | 3,879 | 16,130 |
+| j4_on1440 | Neo 3700d591, saver | stand1440 | 35.7 | 34.97 | 18 | 4,886 | 57 | 0 (0.0 of 3,206) | 0 | 49.5 | 1.6 / 0.0 | 92 % | 30,595 | 14,624 | 16,592 |
+| j5_on1440L | Neo 3700d591, saver | stand1440 | 35.2 | 34.25 | 18 | 4,884 | 58 | 1 (0.3 of 3,175) | 0 | 54.3 | 1.7 / 0.0 | 94 % | 29,720 | 14,645 | 16,637 |
+| j5_on1440L2 | Neo 3700d591, saver | stand1440 | 35.8 | 34.80 | 18 | 4,838 | 61 | 2 (0.6 of 3,191) | 0 | 52.0 | 1.6 / 0.0 | 92 % | 30,022 | 14,306 | 16,514 |
+| j4_m4k | Neo | stand4k | 30.5 | 30.30 | 18 | 4,880 | 64 | 116 (42.2 of 2,748) | 0 | 72.1 | 0.2 / 1.6 | 99 % | 41,168 | 4,098 | 17,603 |
+| j4_m4k2 | Neo | stand4k | 30.4 | 30.00 | 18 | 4,815 | 66 | 101 (37.4 of 2,704) | 0 | 71.2 | 0.2 / 1.3 | 99 % | 41,010 | 4,002 | 17,569 |
+| j4_off4k | Neo 3700d591, saver off | stand4k | 30.5 | 30.30 | 18 | 4,844 | 58 | 116 (42.4 of 2,735) | 0 | 67.1 | 0.3 / 1.9 | 99 % | 41,369 | 3,949 | 17,320 |
+| j4_on4k | Neo 3700d591, saver | stand4k | 30.4 | 30.10 | 18 | 4,832 | 59 | 125 (45.8 of 2,730) | 0 | 77.2 | 0.3 / 1.6 | 99 % | 30,132 | 14,992 | 18,439 |
+| j4_on4k2 | Neo 3700d591, saver | stand4k | 30.5 | 29.90 | 18 | 4,867 | 57 | 126 (46.1 of 2,732) | 0 | 70.0 | 0.2 / 1.7 | 99 % | 30,564 | 14,196 | 17,791 |
+| j4_t8_off | Neo 3700d591, 8 GB textures | stand1440 | 37.2 | 36.52 | 18 | 4,842 | 66 | 2 (0.6 of 3,325) | 0 | 51.1 | 0.8 / 0.0 | 99 % | 40,605 | 4,256 | 13,858 |
+| j5_t8_off2 | Neo 3700d591, 8 GB textures | stand1440 | 36.7 | 36.00 | 18 | 4,848 | 66 | 1 (0.3 of 3,291) | 0 | 54.4 | 0.6 / 0.0 | 97 % | 40,472 | 4,115 | 13,909 |
+| j4_t8_on | Neo 3700d591, 8 GB textures, saver | stand1440 | 36.0 | 35.02 | 18 | 4,912 | 58 | 7 (2.2 of 3,245) | 2 | 118.0 | 1.1 / 0.0 | 95 % | 30,155 | 14,536 | 13,701 |
+| j5_t8_on2 | Neo 3700d591, 8 GB textures, saver | stand1440 | 36.7 | 35.62 | 18 | 4,846 | 59 | 10 (3.1 of 3,238) | 0 | 89.5 | 0.6 / 0.0 | 96 % | 29,931 | 14,294 | 13,707 |
+
+With the saver the peak working set is 10.5 to 11 GB lower (Mandy's 29.6-30.2 GB) and the lowest free memory about
+10 GB higher. The frame rate at 1440 is about 1.0 lower in the window (35.2-35.8 against 36.3-36.7); from 180 to 350 s
+after the world it was 36.9 and 36.8 against main's 36.9 and 36.9. 4K is the same. At 1440 peak commit was 1.3 to
+2.8 GB higher in the first six minutes and equal again at 480 s. Pictures were within main's own run-to-run difference.
+
 ### Earlier runs read the same way (for reference only)
 
 These are runs taken by hand on 30 November to 2 December, on earlier Neo builds than 9ad502e1, read again with

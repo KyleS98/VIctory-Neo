@@ -368,6 +368,38 @@ moment are not those pipelines' own cost but calls waiting behind the
 display driver, and preparing them changes nothing
 ([docs/neo-changes.md](docs/neo-changes.md), item 38).
 
+### Experimental switches
+
+These are off unless you set them. Each one says at the start of the log that
+it is on. If the game crashes or the picture is wrong, start it without the
+switch.
+
+`--set VICTORY_MEMORY_SAVER=1` (NVIDIA cards): less of the PC's memory in use
+while the world loads. The display driver's shader cache file for the game
+leaves the game's memory about 20 seconds after the start instead of when the
+PC runs short. `--set VICTORY_CACHE_FILES_EARLY=1` is the same part by itself,
+on any card.
+
+- **Measured gain** (RTX 3090 Ti, 64 GB, prison cell, 1440): peak working set
+  29.7-30.7 GB against 40.6-41.8 GB, and 14 GB of the PC's memory free at the
+  lowest point against 3.3-4.1 GB. The file is the driver's, 16 GiB on the
+  test PC, so the gain is about as large as that file is on your PC.
+- **It does not lower what the game commits**, so it does not help a PC whose
+  RAM and page file together are too small. On the test PC commit was about
+  2 GB higher for the first six minutes.
+- **Frame rate**: at 1440 about 1 frame a second lower for the first three
+  minutes in the world (35.2-35.8 against 36.3-36.7), the same afterwards; the
+  same at 4K.
+- **With 8 GB texture settings**: a few single frames of 55-118 ms in the
+  first minutes.
+- **Left out by itself** on AMD and Intel cards, and where the driver keeps
+  its background shader work on (the log's line
+  `the driver did not take the switch of its background shader work`).
+- **Not measured**: a PC with 16 or 32 GB, AMD and Intel cards.
+
+Numbers: [docs/parity.md](docs/parity.md); what it does:
+[docs/memory.md](docs/memory.md).
+
 ### Keyboard and mouse
 
 For play with keyboard and mouse, add two options to the line you start
