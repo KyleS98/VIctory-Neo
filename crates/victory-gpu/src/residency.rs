@@ -92,7 +92,26 @@ pub(crate) fn allow_staging_growth(bake: bool) -> bool {
 
 pub(crate) fn limited_host_ram() -> bool {
     static LIMITED: OnceLock<bool> = OnceLock::new();
-    *LIMITED.get_or_init(|| memory_status().is_some_and(|s| s.ullTotalPhys <= 32 * GIB))
+    *LIMITED.get_or_init(|| {
+        let switch = std::env::var("VICTORY_LIMITED_RAM").ok();
+        let total = memory_status().map_or(u64::MAX, |s| s.ullTotalPhys);
+        if switch.as_deref() == Some("1") {
+            tracing::info!(
+                target: "victory_gpu::memory",
+                "this PC is run as one of 32 GB or less (VICTORY_LIMITED_RAM=1, a test): {} MB of memory",
+                if total == u64::MAX { 0 } else { total >> 20 }
+            );
+        }
+        limited(total, switch.as_deref())
+    })
+}
+
+/// Whether a PC with `total` bytes of memory gets the settings of PCs of
+/// 32 GB or less: at 32 GiB or less, or with `VICTORY_LIMITED_RAM=1` (a test
+/// aid: a PC with more runs what such a PC runs; not part of
+/// `VICTORY_MEMORY_SAVER`).
+fn limited(total: u64, switch: Option<&str>) -> bool {
+    total <= 32 * GIB || switch == Some("1")
 }
 
 fn next_pressure(was: bool, physical: u64, commit: u64) -> bool {
@@ -127,6 +146,11 @@ fn watch_while_idle() {
                 }
                 if let Some(status) = memory_status() {
                     trim::look(status.ullAvailPhys, status.ullTotalPhys);
+                }
+                // With the early pass (`VICTORY_CACHE_FILES_EARLY`), one can come during a
+                // load that submits nothing.
+                if cache_files::early() {
+                    cache_files::look();
                 }
             }
         });
@@ -548,17 +572,36 @@ mod cache_files {
     /// in seconds names others: a test).
     const FIRST: u64 = 90_000;
     const EVERY: u64 = 300_000;
+    /// How long no pipeline may have been made or loaded before a pass, ms.
+    const QUIET: u64 = 60_000;
+    /// The same three with `VICTORY_CACHE_FILES_EARLY=1` (below).
+    const EARLY_FIRST: u64 = 5_000;
+    const EARLY_QUIET: u64 = 5_000;
+    /// With `VICTORY_CACHE_FILES_EARLY=1`, the next pass after one that gave back this much or
+    /// more comes after [`AGAIN`] instead of [`EVERY`]: the driver is still reading its files.
+    const AGAIN_FROM: u64 = 512 << 20;
+    const AGAIN: u64 = 30_000;
 
-    fn times() -> (u64, u64) {
-        static TIMES: OnceLock<(u64, u64)> = OnceLock::new();
-        *TIMES.get_or_init(|| {
-            let asked = std::env::var("VICTORY_CACHE_FILES_S").ok();
-            let mut parts = asked.iter().flat_map(|v| v.split(',')).map(|p| p.trim().parse::<u64>().ok());
-            match (parts.next().flatten(), parts.next().flatten()) {
-                (Some(first), Some(every)) if every >= 1 => (first * 1000, every * 1000),
-                _ => (FIRST, EVERY),
-            }
-        })
+    /// When the first pass comes after the first sweep, how long from one pass to the next,
+    /// and how long no pipeline must have been made or loaded before one (ms), for the early
+    /// pass or the late one and `VICTORY_CACHE_FILES_S` (`<first>,<every>` in seconds; a test).
+    pub(super) fn schedule(early: bool, asked: Option<&str>) -> (u64, u64, u64) {
+        let (first, every, quiet) = if early { (EARLY_FIRST, EVERY, EARLY_QUIET) } else { (FIRST, EVERY, QUIET) };
+        let mut parts = asked.iter().flat_map(|v| v.split(',')).map(|p| p.trim().parse::<u64>().ok());
+        match (parts.next().flatten(), parts.next().flatten()) {
+            (Some(first), Some(every)) if every >= 1 => (first * 1000, every * 1000, quiet),
+            _ => (first, every, quiet),
+        }
+    }
+
+    /// How long after a pass that gave back `gave` bytes the next one comes (ms).
+    pub(super) fn next_in(early: bool, gave: u64, every: u64) -> u64 {
+        if early && gave >= AGAIN_FROM { AGAIN } else { every }
+    }
+
+    fn times() -> (u64, u64, u64) {
+        static TIMES: OnceLock<(u64, u64, u64)> = OnceLock::new();
+        *TIMES.get_or_init(|| schedule(early(), std::env::var("VICTORY_CACHE_FILES_S").ok().as_deref()))
     }
     /// Mappings smaller than this are not asked about.
     const SMALLEST: usize = 64 << 20;
@@ -567,7 +610,25 @@ mod cache_files {
 
     fn on() -> bool {
         static ON: OnceLock<bool> = OnceLock::new();
-        *ON.get_or_init(|| std::env::var_os("VICTORY_CACHE_FILES").is_some_and(|v| v == "1"))
+        *ON.get_or_init(|| std::env::var_os("VICTORY_CACHE_FILES").is_some_and(|v| v == "1") || early())
+    }
+
+    /// `VICTORY_CACHE_FILES_EARLY=1` (part of `VICTORY_MEMORY_SAVER`, `crate::saver`): the
+    /// first pass 5 s after the first sweep, once no pipeline has been made or loaded for 5 s,
+    /// instead of after a minute and a half and a quiet minute. On the test PC the driver's
+    /// file for `victory.exe` (16 GiB) was 14,094 MB of the working set from 13 s in until the
+    /// hand-back at the world's load, and 0 MB in the three minutes after it (run bg_b): the
+    /// 10-11 GB that Neo's peak held above Mandy's, whose file is 512 MiB. The stalls seen
+    /// after early passes in November were the driver's background task opening the second
+    /// file, switched off on NVIDIA since (`crate::host` `background_off`).
+    pub(super) fn early() -> bool {
+        static EARLY: OnceLock<bool> = OnceLock::new();
+        *EARLY.get_or_init(|| crate::saver::setting("VICTORY_CACHE_FILES_EARLY").is_some_and(|v| v == "1"))
+    }
+
+    /// The switch the lines name.
+    fn switch() -> &'static str {
+        if early() { "VICTORY_CACHE_FILES_EARLY=1" } else { "VICTORY_CACHE_FILES=1" }
     }
 
     /// Whether a mapped file of that name is a shader cache of the display driver.
@@ -589,19 +650,30 @@ mod cache_files {
             // before both were silence (futurepro62, issue 39).
             tracing::info!(
                 target: "victory_gpu::memory",
-                "the display driver's shader cache files are taken out of the process's memory (VICTORY_CACHE_FILES=1): \
-                 the first pass after {} s, and only once no pipeline has been made or loaded for 60 s",
-                times().0 / 1000
+                "the display driver's shader cache files are taken out of the process's memory ({}): \
+                 the first pass after {} s, and only once no pipeline has been made or loaded for {} s{}",
+                switch(),
+                times().0 / 1000,
+                times().2 / 1000,
+                if early() {
+                    " (early: again 30 s after a pass that gave back 512 MB or more, else every 300 s)"
+                } else {
+                    ""
+                }
             );
             return;
         }
         // (Not while the driver is at these files: see `trim`.)
-        if now < next || super::quiet() < 60_000 || BUSY.swap(true, Ordering::Relaxed) {
+        if now < next || super::quiet() < times().2 || BUSY.swap(true, Ordering::Relaxed) {
             return;
         }
         NEXT.store(now + times().1, Ordering::Relaxed);
         let spawned = std::thread::Builder::new().name("victory-cache-files".into()).spawn(|| {
-            pass();
+            let gave = pass();
+            let after = next_in(early(), gave, times().1);
+            if after != times().1 {
+                NEXT.store(crate::host::coarse_ms().max(1) + after, Ordering::Relaxed);
+            }
             BUSY.store(false, Ordering::Relaxed);
         });
         if spawned.is_err() {
@@ -618,7 +690,8 @@ mod cache_files {
         c.WorkingSetSize as u64
     }
 
-    fn pass() {
+    /// One pass: the bytes the working set came down by.
+    fn pass() -> u64 {
         use windows_sys::Win32::System::Memory::{MEM_COMMIT, MEM_MAPPED, MEMORY_BASIC_INFORMATION, VirtualQuery, VirtualUnlock};
         use windows_sys::Win32::System::ProcessStatus::K32GetMappedFileNameW;
         use windows_sys::Win32::System::Threading::GetCurrentProcess;
@@ -652,17 +725,18 @@ mod cache_files {
                 at = next;
             }
         }
+        let after = working_set();
         if files > 0 {
             static SAID: AtomicU64 = AtomicU64::new(0);
-            let after = working_set();
             // The first pass, and later ones that gave back a gigabyte or more.
             if SAID.fetch_add(1, Ordering::Relaxed) == 0 || before.saturating_sub(after) >= 1 << 30 {
                 tracing::info!(
                     target: "victory_gpu::memory",
                     "the display driver's shader cache files ({files} mapped, {} MB) taken out of the process's memory in {} ms \
-                     (VICTORY_CACHE_FILES=1): {} -> {} MB in the working set, {} MB of the PC's memory free now",
+                     ({}): {} -> {} MB in the working set, {} MB of the PC's memory free now",
                     bytes >> 20,
                     began.elapsed().as_millis(),
+                    switch(),
                     before >> 20,
                     after >> 20,
                     super::physical_free() >> 20
@@ -675,11 +749,13 @@ mod cache_files {
             if !NONE.swap(true, Ordering::Relaxed) {
                 tracing::info!(
                     target: "victory_gpu::memory",
-                    "the display driver's shader cache files: a pass ran and found none mapped in the process ({} ms; VICTORY_CACHE_FILES=1)",
-                    began.elapsed().as_millis()
+                    "the display driver's shader cache files: a pass ran and found none mapped in the process ({} ms; {})",
+                    began.elapsed().as_millis(),
+                    switch()
                 );
             }
         }
+        before.saturating_sub(after)
     }
 }
 
@@ -776,5 +852,43 @@ mod tests {
         assert!(!is_cache(r"\Device\HarddiskVolume3\a.nvph\shaders.rpf"));
         assert!(!is_cache(".nvph"));
         assert!(!is_cache(""));
+    }
+
+    #[test]
+    fn the_early_pass_comes_after_seconds_and_the_late_one_as_before() {
+        use super::cache_files::schedule;
+        assert_eq!(schedule(false, None), (90_000, 300_000, 60_000));
+        assert_eq!(schedule(true, None), (5_000, 300_000, 5_000));
+        // `VICTORY_CACHE_FILES_S` names the first and the every in both, not the quiet.
+        assert_eq!(schedule(false, Some("6,6")), (6_000, 6_000, 60_000));
+        assert_eq!(schedule(true, Some(" 6 , 6 ")), (6_000, 6_000, 5_000));
+        // Anything malformed falls back.
+        for bad in ["", "6", "6,0", "a,b", "6;6", "-1,6"] {
+            assert_eq!(schedule(false, Some(bad)), (90_000, 300_000, 60_000), "{bad}");
+            assert_eq!(schedule(true, Some(bad)), (5_000, 300_000, 5_000), "{bad}");
+        }
+    }
+
+    #[test]
+    fn an_early_pass_that_gave_much_back_comes_again_soon() {
+        use super::cache_files::next_in;
+        assert_eq!(next_in(true, 512 << 20, 300_000), 30_000);
+        assert_eq!(next_in(true, 14 << 30, 300_000), 30_000);
+        assert_eq!(next_in(true, (512 << 20) - 1, 300_000), 300_000);
+        assert_eq!(next_in(true, 0, 6_000), 6_000);
+        assert_eq!(next_in(false, 14 << 30, 300_000), 300_000);
+        assert_eq!(next_in(false, 0, 300_000), 300_000);
+    }
+
+    #[test]
+    fn a_pc_is_limited_at_32_gb_or_with_the_test_switch() {
+        assert!(limited(32 * GIB, None));
+        assert!(limited(16 * GIB, None));
+        assert!(!limited(32 * GIB + 1, None));
+        assert!(!limited(64 * GIB, None));
+        assert!(limited(64 * GIB, Some("1")));
+        assert!(!limited(64 * GIB, Some("0")));
+        assert!(!limited(64 * GIB, Some("yes")));
+        assert!(limited(16 * GIB, Some("0")), "the switch only adds");
     }
 }

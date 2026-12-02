@@ -1192,7 +1192,12 @@ fn create() -> anyhow::Result<Host> {
         // frame for ten seconds (nine stall dumps of 1 December, all on a
         // background thread at one instruction of `NvMemMapStoragex.dll`).
         // With the work off that file is never opened.
-        if background_off(std::env::var("VICTORY_D3D12_BACKGROUND").ok().as_deref(), crate::indirect::vendor(&device))
+        let vendor = crate::indirect::vendor(&device);
+        // `VICTORY_MEMORY_SAVER` (`crate::saver`): its parts are for NVIDIA's
+        // cards under the umbrella, and none of them is read before this.
+        crate::saver::start(vendor);
+        crate::saver::announce();
+        if background_off(std::env::var("VICTORY_D3D12_BACKGROUND").ok().as_deref(), vendor)
             && let Ok(device6) = device.cast::<ID3D12Device6>()
         {
             let set = device6.SetBackgroundProcessingMode(
