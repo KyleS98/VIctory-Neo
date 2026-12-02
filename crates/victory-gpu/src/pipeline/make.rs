@@ -23,7 +23,7 @@
 
 use std::collections::VecDeque;
 use std::panic::{AssertUnwindSafe, catch_unwind};
-use std::sync::atomic::{AtomicBool, AtomicU8, AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU8, AtomicU64, AtomicUsize, Ordering};
 use std::sync::{Arc, Condvar, Mutex, OnceLock};
 use std::time::{Duration, Instant};
 
@@ -725,6 +725,50 @@ fn shared_budget() -> bool {
     *ON.get_or_init(|| std::env::var_os("VICTORY_PIPELINE_WAIT_SHARED").is_none_or(|v| v != "0"))
 }
 
+/// (Local, from foxhound aa50ac36.) Whether a draw waits only for a pipeline
+/// a worker is making, or one a worker is free to take at once (on by
+/// default; `VICTORY_PIPELINE_WAIT_FREE=0`: it waits behind busy workers
+/// too, as before). In a burst of new pipelines (a part of the world not
+/// seen before: 80 to 140 made in ten seconds, against 2), every worker was
+/// in a translation or a driver compile and the pipelines draws asked for
+/// queued behind them: each frame then waited its whole half second for one
+/// no worker had begun, and dropped its draws all the same (foxhound: frames
+/// of 510 to 560 ms for 17 s, and again for 11 s, each time ending as the
+/// queue drained). A draw that does not wait is dropped until its pipeline
+/// is made, as after a wait that ran out. A wait that began while a worker
+/// was free ends once all are busy and none has taken its pipeline. Passes
+/// over the screen, dispatches and first-scene and bake producers wait as
+/// before. VIctory-NVIDIA has the same rule behind its
+/// `VICTORY_PIPELINE_WAIT_FREE=1` (off by default there).
+fn waits_for_free_only() -> bool {
+    static ON: OnceLock<bool> = OnceLock::new();
+    *ON.get_or_init(|| std::env::var_os("VICTORY_PIPELINE_WAIT_FREE").is_none_or(|v| v != "0"))
+}
+
+/// Workers that take any pipeline (not those for passes over the screen
+/// alone), and how many of them are making one now.
+static GENERAL_WORKERS: AtomicUsize = AtomicUsize::new(0);
+static GENERAL_BUSY: AtomicUsize = AtomicUsize::new(0);
+
+/// Draws that did not wait for a pipeline queued behind busy workers
+/// ([`waits_for_free_only`]), since the last batch was told of.
+static NOT_WAITED: AtomicU64 = AtomicU64::new(0);
+
+/// Whether a pipeline in `state` can only sit behind busy workers: no
+/// worker is making it, and every one of them is making another.
+fn behind_busy_workers(state: u8, busy: usize, workers: usize) -> bool {
+    state != MAKING && workers > 0 && busy >= workers
+}
+
+/// [`behind_busy_workers`] for `p` now.
+fn sits_behind_busy_workers(p: &Pending) -> bool {
+    behind_busy_workers(
+        p.queue_state.load(Ordering::Relaxed),
+        GENERAL_BUSY.load(Ordering::Relaxed),
+        GENERAL_WORKERS.load(Ordering::Relaxed),
+    )
+}
+
 /// Waits on [`DONE`] until `p` is made or `budget` from `started` is over,
 /// and no longer than `cap` says when it says something (what is left of a
 /// grace into a compile, [`grace_left`]).
@@ -760,6 +804,12 @@ fn wait(p: &Pending, frame: u64) {
     if grace.is_some_and(|g| compile_over(p, g)) {
         return;
     }
+    // A draw waits only for a pipeline a worker makes or can take now.
+    let free_only = !p.screen && !p.scene_input && p.graphics.is_some() && waits_for_free_only();
+    if free_only && sits_behind_busy_workers(p) {
+        NOT_WAITED.fetch_add(1, Ordering::Relaxed);
+        return;
+    }
     let budget = if screen { screen_budget() } else { wait_budget() };
     if budget.is_zero() {
         return;
@@ -784,7 +834,19 @@ fn wait(p: &Pending, frame: u64) {
         return;
     }
     let started = Instant::now();
-    let result = wait_capped(p, started, left, || grace.and_then(|g| grace_left(p, g)));
+    // (A draw looks again every few ms whether it now sits behind busy
+    // workers: a free one may have taken another pipeline.)
+    const LOOK_AGAIN: Duration = Duration::from_millis(5);
+    let result = wait_capped(p, started, left, || {
+        let cap = grace.and_then(|g| grace_left(p, g));
+        if !free_only {
+            cap
+        } else if sits_behind_busy_workers(p) {
+            Some(Duration::ZERO)
+        } else {
+            Some(cap.map_or(LOOK_AGAIN, |c| c.min(LOOK_AGAIN)))
+        }
+    });
     let elapsed = started.elapsed();
     let waited = elapsed.min(left);
     if let Some(g) = grace
@@ -982,6 +1044,9 @@ fn next(screens_only: bool) -> Arc<Pending> {
     let mut queue = QUEUE.lock().unwrap_or_else(|e| e.into_inner());
     loop {
         if let Some(p) = queue.pop(screens_only, slow_limit()) {
+            if !screens_only {
+                GENERAL_BUSY.fetch_add(1, Ordering::Relaxed);
+            }
             return p;
         }
         queue = AVAILABLE.wait(queue).unwrap_or_else(|e| e.into_inner());
@@ -1038,6 +1103,9 @@ fn workers() -> bool {
                     loop {
                         let p = next(screens_only);
                         p.make();
+                        if !screens_only {
+                            GENERAL_BUSY.fetch_sub(1, Ordering::Relaxed);
+                        }
                         if p.was_slow.load(Ordering::Relaxed) {
                             let mut queue = QUEUE.lock().unwrap_or_else(|e| e.into_inner());
                             queue.slow_now -= 1;
@@ -1054,6 +1122,9 @@ fn workers() -> bool {
                 tracing::warn!(error = %e, "no pipeline worker");
             } else {
                 running = true;
+                if !screens_only {
+                    GENERAL_WORKERS.fetch_add(1, Ordering::Relaxed);
+                }
             }
         }
         running
@@ -1072,7 +1143,8 @@ fn drained() {
             made = MADE.load(Ordering::Relaxed),
             loaded = LOADED.load(Ordering::Relaxed),
             started_early = EARLY.load(Ordering::Relaxed),
-            "host pipelines all made"
+            draws_not_waited = NOT_WAITED.swap(0, Ordering::Relaxed),
+            "host pipelines all made (draws_not_waited: draws that did not wait behind busy workers, VICTORY_PIPELINE_WAIT_FREE)"
         );
     }
     super::library::save(false);
@@ -1081,6 +1153,18 @@ fn drained() {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// (Local, from foxhound aa50ac36.) A draw waits for a pipeline being
+    /// made, or one a free worker can take, never for one queued behind busy
+    /// workers.
+    #[test]
+    fn a_draw_does_not_wait_behind_busy_workers() {
+        assert!(behind_busy_workers(REQUESTED, 14, 14));
+        assert!(behind_busy_workers(EARLY, 14, 14));
+        assert!(!behind_busy_workers(MAKING, 14, 14), "being made");
+        assert!(!behind_busy_workers(REQUESTED, 13, 14), "a worker is free");
+        assert!(!behind_busy_workers(REQUESTED, 0, 0), "no workers: made by the asking thread");
+    }
 
     #[test]
     fn ordinary_wait_reports_threshold_and_result_seen_by_waiter() {
