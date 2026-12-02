@@ -11314,6 +11314,16 @@ impl Meter {
                      (VICTORY_EXACT_NO_WAIT=0: all wait)"
                 );
             }
+            let [read, waited, waited_us] =
+                [0, 1, 2].map(|i| crate::texture::PLANE_UNLOCKED[i].swap(0, Ordering::Relaxed) as f64 / frames);
+            if read + waited > 0.0 {
+                tracing::info!(
+                    "movie plane fills that found title memory being remapped, per frame: {read:.1} read whole through \
+                     the kernel without waiting, {waited:.1} waited (a page was not there) for {:.2} ms \
+                     (VICTORY_PLANE_NO_WAIT=0: all wait)",
+                    waited_us / 1000.0
+                );
+            }
         }
         {
             let [copies, joined] = [0, 1].map(|i| COPIES_JOINED[i].swap(0, Ordering::Relaxed) as f64 / frames);
