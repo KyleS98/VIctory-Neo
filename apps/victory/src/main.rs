@@ -309,6 +309,11 @@ enum Command {
         /// (What the processes it starts are given.)
         #[arg(long, hide = true)]
         these: Option<String>,
+        /// Only the pipelines a run would wait for (compute pipelines and
+        /// passes over the screen) that no earlier run drew with: the driver
+        /// has them when a run first asks for one.
+        #[arg(long, conflicts_with = "used")]
+        waited: bool,
     },
     /// Preload: `shaders` and then `warm` over the title's folder, and the
     /// pipelines a run makes while it loads stored in the pipeline library
@@ -524,7 +529,7 @@ fn main() -> Result<()> {
         }
         Command::Shaders { paths, jobs } => translate::precompile(paths, jobs),
         #[cfg(windows)]
-        Command::Warm { jobs, limit, again, used, these } => warm::run(jobs, limit, again, used, these),
+        Command::Warm { jobs, limit, again, used, these, waited } => warm::run(jobs, limit, again, used, these, waited),
         #[cfg(windows)]
         Command::Preload { paths, jobs } => {
             // The launcher and the F1 menu's restart pass it as a switch.
@@ -536,7 +541,7 @@ fn main() -> Result<()> {
             }
             play::explain_preload();
             translate::precompile(paths, jobs)?;
-            warm::run(jobs, None, false, false, None)?;
+            warm::run(jobs, None, false, false, None, false)?;
             warm::into_library(jobs)
         }
         #[cfg(windows)]
