@@ -719,70 +719,8 @@ pub(crate) fn host_wrote(resource: usize) -> bool {
         .is_some_and(|set| set.contains(&resource))
 }
 
-/// The title's textures in use (a staging made, not yet released), by where
-/// their memory starts, for `VICTORY_STREAM_BOUND` (`crate::shadow::find_stream`).
-/// Ported from SandBar-developer/VIctory-SandBar e4142045 (GPL-3.0), behind
-/// the switch here: with it off nothing is kept. A read-write lock, as the
-/// threads that record lists ask it at once.
-#[derive(Default)]
-struct Live {
-    /// `(start, resource)`.
-    by_start: std::collections::BTreeSet<(u64, usize)>,
-    /// Each resource's start.
-    starts: std::collections::BTreeMap<usize, u64>,
-}
-
-impl Live {
-    const fn new() -> Live {
-        Live { by_start: std::collections::BTreeSet::new(), starts: std::collections::BTreeMap::new() }
-    }
-
-    /// A resource's memory starts at `start` (again: a new start moves it).
-    fn add(&mut self, resource: usize, start: u64) {
-        if let Some(old) = self.starts.insert(resource, start) {
-            self.by_start.remove(&(old, resource));
-        }
-        self.by_start.insert((start, resource));
-    }
-
-    /// The resource is released (nothing if it was not here).
-    fn remove(&mut self, resource: usize) {
-        if let Some(start) = self.starts.remove(&resource) {
-            self.by_start.remove(&(start, resource));
-        }
-    }
-}
-
-static LIVE: std::sync::RwLock<Live> = std::sync::RwLock::new(Live::new());
-
-fn live_add(resource: usize, start: u64) {
-    LIVE.write().unwrap_or_else(|e| e.into_inner()).add(resource, start);
-}
-
-fn live_remove(resource: usize) {
-    LIVE.write().unwrap_or_else(|e| e.into_inner()).remove(resource);
-}
-
-/// Where the first texture in use whose memory starts above `address` and
-/// below `limit` starts: the end of a mesh's vertex stream at `address`,
-/// which the title streams in beside its textures
-/// (`crate::shadow::find_stream`).
-pub(crate) fn next_texture_after(address: u64, limit: u64) -> Option<u64> {
-    let live = LIVE.read().unwrap_or_else(|e| e.into_inner());
-    next_after(&live.by_start, address, limit)
-}
-
-/// [`next_texture_after`] in `set`: a texture that starts at the address
-/// itself (memory read as a stream and sampled too) does not end the stream.
-fn next_after(set: &std::collections::BTreeSet<(u64, usize)>, address: u64, limit: u64) -> Option<u64> {
-    set.range((address.saturating_add(1), 0)..).next().map(|&(start, _)| start).filter(|&start| start < limit)
-}
-
 /// The title released a resource.
 pub(crate) fn forget(resource: usize) {
-    if crate::shadow::stream_bound() {
-        live_remove(resource);
-    }
     let mut map = STAGING.lock().unwrap_or_else(|e| e.into_inner());
     if let Some(map) = map.as_mut() {
         map.remove(&resource);
@@ -2588,9 +2526,6 @@ fn staging(resource: This, copy: &crate::resource::HostTexture, first: u32) -> O
         gpu,
     });
     map.insert(resource as usize, s.clone());
-    if crate::shadow::stream_bound() {
-        live_add(resource as usize, memory as u64);
-    }
     Some(s)
 }
 
@@ -3070,44 +3005,5 @@ mod allocation_costs {
             timed("texture placed in 64 MB heaps", N, 1, &place);
             timed("texture placed in 64 MB heaps", N, 8, &place);
         }
-    }
-}
-
-#[cfg(test)]
-mod live_tests {
-    use super::*;
-
-    /// The next texture in use above an address, below a limit; one that
-    /// starts at the address itself does not end the stream (SandBar's
-    /// `the_next_texture_above_an_address_ends_its_stream`).
-    #[test]
-    fn the_next_texture_above_an_address_ends_its_stream() {
-        let set: std::collections::BTreeSet<(u64, usize)> = [(0x1000, 1), (0x5000, 2), (0x5000, 3), (0x9000, 4)].into();
-        assert_eq!(next_after(&set, 0x2000, 0x10000), Some(0x5000));
-        assert_eq!(next_after(&set, 0x1000, 0x10000), Some(0x5000));
-        assert_eq!(next_after(&set, 0x5000, 0x10000), Some(0x9000));
-        assert_eq!(next_after(&set, 0x5000, 0x9000), None, "not at the limit");
-        assert_eq!(next_after(&set, 0x9000, u64::MAX), None);
-        assert_eq!(next_after(&set, u64::MAX, u64::MAX), None);
-    }
-
-    /// A texture staged again at another start moves; a released one goes;
-    /// releasing one never staged changes nothing.
-    #[test]
-    fn the_live_index_follows_its_textures() {
-        let mut live = Live::new();
-        live.add(1, 0x1000);
-        live.add(2, 0x8000);
-        assert_eq!(next_after(&live.by_start, 0, u64::MAX), Some(0x1000));
-        live.add(1, 0x4000);
-        assert_eq!(live.by_start.len(), 2);
-        assert_eq!(next_after(&live.by_start, 0, u64::MAX), Some(0x4000));
-        live.remove(1);
-        assert_eq!(next_after(&live.by_start, 0, u64::MAX), Some(0x8000));
-        live.remove(77);
-        assert_eq!(live.by_start.len(), 1);
-        assert_eq!(live.starts.len(), 1);
-        live.remove(2);
-        assert!(live.by_start.is_empty() && live.starts.is_empty());
     }
 }

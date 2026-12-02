@@ -1193,10 +1193,8 @@ fn create() -> anyhow::Result<Host> {
         // background thread at one instruction of `NvMemMapStoragex.dll`).
         // With the work off that file is never opened.
         let vendor = crate::indirect::vendor(&device);
-        // `VICTORY_MEMORY_SAVER` (`crate::saver`): its parts are for NVIDIA's
-        // cards under the umbrella, and none of them is read before this.
-        crate::saver::start(vendor);
-        crate::saver::announce();
+        // (Whether that work is off now: asked for and taken by the driver.)
+        let mut quiet_driver = false;
         if background_off(std::env::var("VICTORY_D3D12_BACKGROUND").ok().as_deref(), vendor)
             && let Ok(device6) = device.cast::<ID3D12Device6>()
         {
@@ -1206,6 +1204,7 @@ fn create() -> anyhow::Result<Host> {
                 None,
                 None,
             );
+            quiet_driver = set.is_ok();
             match set {
                 Ok(()) => tracing::info!(
                     ok = true,
@@ -1222,6 +1221,12 @@ fn create() -> anyhow::Result<Host> {
                 ),
             }
         }
+        // `VICTORY_MEMORY_SAVER` (`crate::saver`): under the umbrella its
+        // parts are for NVIDIA's cards with that background work off, and
+        // none of them is read before this (the first reader is the
+        // submissions' sweep, `crate::residency::refresh`).
+        crate::saver::start(vendor, quiet_driver);
+        crate::saver::announce();
         // the widest wave the GPU runs: 32 (NVIDIA) gets console wave64 compute programs whose
         // cross-lane code stays in 32-lane halves translated for waves of 32
         let mut o1 = D3D12_FEATURE_DATA_D3D12_OPTIONS1::default();

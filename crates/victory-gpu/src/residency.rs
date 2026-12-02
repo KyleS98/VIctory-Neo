@@ -98,7 +98,8 @@ pub(crate) fn limited_host_ram() -> bool {
         if switch.as_deref() == Some("1") {
             tracing::info!(
                 target: "victory_gpu::memory",
-                "this PC is run as one of 32 GB or less (VICTORY_LIMITED_RAM=1, a test): {} MB of memory",
+                "this PC takes the fixed settings of one of 32 GB or less (VICTORY_LIMITED_RAM=1, a test): {} MB of \
+                 memory; the hand-back's lines and the rules that go by free memory stay this PC's own",
                 if total == u64::MAX { 0 } else { total >> 20 }
             );
         }
@@ -109,7 +110,12 @@ pub(crate) fn limited_host_ram() -> bool {
 /// Whether a PC with `total` bytes of memory gets the settings of PCs of
 /// 32 GB or less: at 32 GiB or less, or with `VICTORY_LIMITED_RAM=1` (a test
 /// aid: a PC with more runs what such a PC runs; not part of
-/// `VICTORY_MEMORY_SAVER`).
+/// `VICTORY_MEMORY_SAVER`). The switch moves only what asks
+/// [`limited_host_ram`]: how long freed memory idles, the spare scratch, the
+/// bury lag, the exact pool's limit and the textures' look-ahead. The
+/// hand-back's lines ([`trim`]), the host textures' idle rule and the
+/// pressure rules go by the PC's real memory, so a run with it is a partial
+/// stand-in for such a PC.
 fn limited(total: u64, switch: Option<&str>) -> bool {
     total <= 32 * GIB || switch == Some("1")
 }
@@ -594,9 +600,10 @@ mod cache_files {
         }
     }
 
-    /// How long after a pass that gave back `gave` bytes the next one comes (ms).
+    /// How long after a pass that gave back `gave` bytes the next one comes (ms): never
+    /// later than `every` (a test's `VICTORY_CACHE_FILES_S` can name less than [`AGAIN`]).
     pub(super) fn next_in(early: bool, gave: u64, every: u64) -> u64 {
-        if early && gave >= AGAIN_FROM { AGAIN } else { every }
+        if early && gave >= AGAIN_FROM { AGAIN.min(every) } else { every }
     }
 
     fn times() -> (u64, u64, u64) {
@@ -620,7 +627,10 @@ mod cache_files {
     /// hand-back at the world's load, and 0 MB in the three minutes after it (run bg_b): the
     /// 10-11 GB that Neo's peak held above Mandy's, whose file is 512 MiB. The stalls seen
     /// after early passes in November were the driver's background task opening the second
-    /// file, switched off on NVIDIA since (`crate::host` `background_off`).
+    /// file. That task is switched off on NVIDIA since (`crate::host` `background_off`), but a
+    /// driver can refuse the switch (621.24, issue 44) and `VICTORY_D3D12_BACKGROUND=1` turns
+    /// the task on: there the umbrella leaves this part out (`crate::saver`), and the switch
+    /// set by hand still turns it on.
     pub(super) fn early() -> bool {
         static EARLY: OnceLock<bool> = OnceLock::new();
         *EARLY.get_or_init(|| crate::saver::setting("VICTORY_CACHE_FILES_EARLY").is_some_and(|v| v == "1"))
@@ -656,9 +666,13 @@ mod cache_files {
                 times().0 / 1000,
                 times().2 / 1000,
                 if early() {
-                    " (early: again 30 s after a pass that gave back 512 MB or more, else every 300 s)"
+                    format!(
+                        " (early: again {} s after a pass that gave back 512 MB or more, else every {} s)",
+                        next_in(true, AGAIN_FROM, times().1) / 1000,
+                        times().1 / 1000
+                    )
                 } else {
-                    ""
+                    String::new()
                 }
             );
             return;
@@ -876,6 +890,8 @@ mod tests {
         assert_eq!(next_in(true, 14 << 30, 300_000), 30_000);
         assert_eq!(next_in(true, (512 << 20) - 1, 300_000), 300_000);
         assert_eq!(next_in(true, 0, 6_000), 6_000);
+        // (Never later than the schedule's own step.)
+        assert_eq!(next_in(true, 14 << 30, 6_000), 6_000);
         assert_eq!(next_in(false, 14 << 30, 300_000), 300_000);
         assert_eq!(next_in(false, 0, 300_000), 300_000);
     }

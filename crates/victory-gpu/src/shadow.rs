@@ -5976,87 +5976,6 @@ pub(crate) fn find(address: u64, len: u64) -> Option<Arc<Shadow>> {
     lookup(address, len, false)
 }
 
-/// `VICTORY_STREAM_BOUND=1` (off by default; part of `VICTORY_MEMORY_SAVER`,
-/// `crate::saver`): a root shader resource view outside title buffers (a
-/// mesh program's vertex stream) is taken as reaching up to the next texture
-/// in use ([`find_stream`]), not its 4 MiB cell and [`reach`]. Ported from
-/// SandBar-developer/VIctory-SandBar e4142045 (GPL-3.0): the title streams a
-/// model's vertices in with its textures, one beside the other (there, RTX
-/// 3080 and Series S: 8,107 stream addresses, half of them 85 KB or less
-/// below the next texture; all of them up to it 692 MB, against 2.8 GB of
-/// 6 MB windows). Pays only with a grid finer than the cell
-/// (`VICTORY_WINDOW_KB`): on the 4 MiB grid a sized ask in a cell names its
-/// long window all the same.
-/// shortcut: a stream longer than its bound reads what lies past the window
-/// (zeros, or past a 64 MiB block's end, unmapped memory); the bound rests on
-/// the title placing a model's vertices just below its next texture.
-pub(crate) fn stream_bound() -> bool {
-    static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
-    *ON.get_or_init(|| crate::saver::setting("VICTORY_STREAM_BOUND").is_some_and(|v| v == "1"))
-}
-
-/// [`find`] for a root shader resource view at `address`, which gives no
-/// length: with [`stream_bound`] and outside title buffers, up to the next
-/// texture in use when one starts within the cell and [`reach`] (64 KiB at
-/// least); else as an ask without a length, as [`find`]`(address, 1)`.
-///
-/// Inside a title buffer it is always the unsized ask: a sized ask that ran
-/// past the buffer's end would make a window over the buffer's memory beside
-/// the buffer's own copy.
-pub(crate) fn find_stream(address: u64) -> Option<Arc<Shadow>> {
-    if !stream_bound() {
-        return find(address, 1);
-    }
-    let inside = in_buffer(address, 1).is_some();
-    let len = if inside { None } else { stream_len(address, reach(), crate::texture::next_texture_after) };
-    #[cfg(feature = "diagnostics")]
-    if !inside {
-        STREAM_ASKS[usize::from(len.is_none())].fetch_add(1, Ordering::Relaxed);
-    }
-    match stream_ask(true, inside, len) {
-        Some(len) => find(address, len),
-        None => find(address, 1),
-    }
-}
-
-/// The length [`find_stream`] asks for: none with the bound off or inside a
-/// title buffer (an ask without a length), else the stream's ([`stream_len`]).
-fn stream_ask(bound: bool, in_buffer: bool, len: Option<u64>) -> Option<u64> {
-    if !bound || in_buffer { None } else { len }
-}
-
-/// Root views [`find_stream`] bounded, and those it found no texture near
-/// (diagnostics: the copy census's windows line).
-#[cfg(feature = "diagnostics")]
-pub(crate) static STREAM_ASKS: [AtomicU64; 2] = [const { AtomicU64::new(0) }; 2];
-
-/// The length [`find_stream`] takes at `address`: to the next texture
-/// `next(address, limit)` finds below the end of the cell and `reach`, 64 KiB
-/// at least (not past that end); `None` with none there. (SandBar's.)
-fn stream_len(address: u64, reach: u64, next: impl Fn(u64, u64) -> Option<u64>) -> Option<u64> {
-    let limit = (address & !(WINDOW - 1)).checked_add(WINDOW + reach)?;
-    let next = next(address, limit)?;
-    Some((next - address).max(64 << 10).min(limit - address))
-}
-
-/// The bytes a raw view of a root view at `address` begins below it (the
-/// view begins on 16 bytes of its copy; `draw.rs` `USER_VIEW_BIAS`). With
-/// [`stream_bound`], a root SRV outside title buffers takes another window
-/// than a root UAV at the same address ([`find_stream`]); both begin on
-/// 64 KiB of title memory (grid windows, tails, the long window, and in-place
-/// pieces alike), so the bias is the address's own and nothing is found or
-/// made for it. Inside title buffers, and with the bound off, as before.
-pub(crate) fn view_bias(address: u64) -> u32 {
-    if stream_bound() && in_buffer(address, 1).is_none() {
-        return (address & 15) as u32;
-    }
-    find(address, 1).map_or(0, |s| {
-        // SAFETY: a live buffer.
-        let base = unsafe { s.buffer.GetGPUVirtualAddress() };
-        ((s.gpu(address) - base) & 15) as u32
-    })
-}
-
 /// As [`find`], for an ask that is done with the copy when its list has
 /// run (a draw's vertex and index buffers, indirect arguments): outside
 /// buffer objects it takes a window that is there already and holds the
@@ -6243,8 +6162,7 @@ const WINDOW: u64 = 4 << 20;
 fn window() -> u64 {
     static GRID: std::sync::OnceLock<u64> = std::sync::OnceLock::new();
     *GRID.get_or_init(|| {
-        // (Through `crate::saver`: `VICTORY_MEMORY_SAVER` gives 256 on NVIDIA's cards.)
-        let kb = crate::saver::setting("VICTORY_WINDOW_KB").and_then(|v| v.trim().parse::<u64>().ok());
+        let kb = std::env::var("VICTORY_WINDOW_KB").ok().and_then(|v| v.trim().parse::<u64>().ok());
         grid(kb)
     })
 }
@@ -6336,8 +6254,7 @@ fn window_of(address: u64, end: u64, grid: u64) -> (u64, u64) {
 /// tail is that.
 fn tails() -> bool {
     static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
-    // (Through `crate::saver`: `VICTORY_MEMORY_SAVER` turns it on on NVIDIA's cards.)
-    *ON.get_or_init(|| crate::saver::setting("VICTORY_WINDOW_TAILS").is_some_and(|v| v == "1"))
+    *ON.get_or_init(|| std::env::var_os("VICTORY_WINDOW_TAILS").is_some_and(|v| v == "1"))
 }
 
 /// Tails begin on multiples of this. A longer tail is a new host buffer,
@@ -7771,82 +7688,5 @@ mod arena_card_tests {
         assert_eq!(arenas.load(Ordering::Relaxed), 3 << 30);
         assert!(take_under(&arenas, 1 << 30, 4 << 30), "exactly the most fits");
         assert!(!take_under(&windows, 1, 1 << 30));
-    }
-}
-
-#[cfg(test)]
-mod stream_tests {
-    use super::*;
-
-    /// A stream reaches to the next texture, 64 KiB at least and never past
-    /// its cell and reach; with no texture there, it is an ask without a
-    /// length (SandBar's `a_stream_reaches_to_the_next_texture`).
-    #[test]
-    fn a_stream_reaches_to_the_next_texture() {
-        let reach = 2 << 20;
-        let at = 5 * WINDOW + 0x3000;
-        let limit = 6 * WINDOW + reach;
-        let next = |n: Option<u64>| {
-            move |a: u64, l: u64| {
-                assert_eq!((a, l), (at, limit));
-                n
-            }
-        };
-        assert_eq!(stream_len(at, reach, next(Some(at + 0x2_0000))), Some(0x2_0000));
-        assert_eq!(stream_len(at, reach, next(Some(at + 0x100))), Some(64 << 10), "64 KiB at least");
-        assert_eq!(stream_len(at, reach, next(None)), None);
-        // (64 KiB at least, but not past the end.)
-        let near = 6 * WINDOW - 0x1000;
-        assert_eq!(stream_len(near, 0, |_, l| Some(l - 0x800)), Some(0x1000));
-        // Never past the cell and reach, whatever the index says.
-        assert_eq!(stream_len(at, reach, |_, l| Some(l + 0x10_0000)), Some(limit - at));
-    }
-
-    /// The bound is asked for only with the switch on and outside title
-    /// buffers; with it off the ask is the unsized one, as before.
-    #[test]
-    fn the_stream_ask_is_unsized_with_the_switch_off_or_inside_a_buffer() {
-        assert_eq!(stream_ask(false, false, Some(0x2_0000)), None);
-        assert_eq!(stream_ask(false, true, Some(0x2_0000)), None);
-        assert_eq!(stream_ask(true, true, Some(0x2_0000)), None);
-        assert_eq!(stream_ask(true, false, None), None);
-        assert_eq!(stream_ask(true, false, Some(0x2_0000)), Some(0x2_0000));
-    }
-
-    /// On the 256 KiB grid a stream ask names the grid's window from the ask
-    /// to the next texture, and the cell's long window only when that is the
-    /// whole cell.
-    #[test]
-    fn a_stream_ask_names_its_grid_window() {
-        let (grid, reach) = (256 << 10, 2 << 20);
-        let at = 5 * WINDOW + 0x4_3000;
-        let len = stream_len(at, reach, |a, _| Some(a + 0x2_0000)).unwrap();
-        let end = at + len;
-        assert_eq!(named_window(at, end, false, grid, reach), window_of(at, end, grid));
-        assert_eq!(named_window(at, end, false, grid, reach), (5 * WINDOW + 0x4_0000, 0x4_0000));
-        // A stream over the whole cell names the long window.
-        let first = 5 * WINDOW;
-        let whole = stream_len(first, reach, |_, _| Some(6 * WINDOW)).unwrap();
-        assert_eq!(named_window(first, first + whole, false, grid, reach), unsized_window(first, reach));
-        // The unsized ask (the switch off) names the long window, as before.
-        assert_eq!(named_window(at, at + 1, true, grid, reach), unsized_window(at, reach));
-    }
-
-    /// The bias a raw view of a root view takes (`view_bias`) is the same
-    /// from a grid window, a tail and the cell's long window: all begin on
-    /// 64 KiB of title memory.
-    #[test]
-    fn the_view_bias_is_the_same_from_every_window() {
-        let reach = 2 << 20;
-        for at in [5 * WINDOW + 0x4_3007, 5 * WINDOW + 0x3f_fffc, 7 * WINDOW + 0x13, 9 * WINDOW] {
-            let bias = |start: u64| (at - start) & 15;
-            let grid = window_of(at, at + 0x2_0000, 256 << 10).0;
-            let tail = tail_of(at, at + 1, reach).0;
-            let long = unsized_window(at, reach).0;
-            for start in [grid, tail, long] {
-                assert_eq!(start % (64 << 10), 0);
-                assert_eq!(bias(start), at & 15);
-            }
-        }
     }
 }

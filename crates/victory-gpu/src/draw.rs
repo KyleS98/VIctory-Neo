@@ -1363,9 +1363,7 @@ fn root_view(list: &HostList, address: u64, srv: bool) -> Option<u64> {
             .and_then(|v| v.parse::<u64>().ok())
             .map_or(u64::MAX, |mb| mb << 20)
     });
-    // A root SRV is bounded at the next texture with `VICTORY_STREAM_BOUND`
-    // (`crate::shadow::find_stream`; else the same as `find(address, 1)`).
-    let shadow = if srv { crate::shadow::find_stream(address)? } else { crate::shadow::find(address, 1)? };
+    let shadow = crate::shadow::find(address, 1)?;
     let len = shadow
         .left(address)
         .min(if srv { limit } else { 1 << 16 });
@@ -2028,10 +2026,12 @@ impl State {
             // The view begins on 16 bytes of the copy the address finds
             // (`root_uav`, `root_srv_table`).
             // shortcut: found again here, not taken from the list's slot.
-            // (`crate::shadow::view_bias`: the same from whichever window, so
-            // that with `VICTORY_STREAM_BOUND` no second window is made for it.)
             return match self.roots_ref(compute).get(usize::from(slot)) {
-                Some(&Root::View(address)) => crate::shadow::view_bias(address),
+                Some(&Root::View(address)) => crate::shadow::find(address, 1).map_or(0, |s| {
+                    // SAFETY: a live buffer.
+                    let base = unsafe { s.buffer.GetGPUVirtualAddress() };
+                    ((s.gpu(address) - base) & 15) as u32
+                }),
                 _ => 0,
             };
         }
@@ -2817,7 +2817,7 @@ impl State {
             }
             index
         } else {
-            let shadow = address.and_then(|a| crate::shadow::find_stream(a).map(|s| (a, s)));
+            let shadow = address.and_then(|a| crate::shadow::find(a, 1).map(|s| (a, s)));
             let Some(index) = host.dynamic(1).or_else(|| {
                 crate::host::settle_for_fence();
                 host.dynamic(1)
@@ -4800,9 +4800,7 @@ impl State {
             }
             for &(slot, _) in stage.root_cbvs.iter().chain(&stage.root_srvs).chain(&stage.root_uavs) {
                 if let Some(Root::View(address)) = self.roots_ref(compute).get(usize::from(slot)) {
-                    // (A root SRV's copy as the draw binds it: `find_stream`.)
-                    let srv = stage.root_srvs.iter().any(|&(s, _)| s == slot);
-                    let host = if srv { crate::shadow::find_stream(*address) } else { crate::shadow::find(*address, 1) }
+                    let host = crate::shadow::find(*address, 1)
                         .map(|s| (s.gpu(*address), s.left(*address)));
                     let _ = write!(text, " root{slot}={address:#x} host {host:#x?}");
                 }
