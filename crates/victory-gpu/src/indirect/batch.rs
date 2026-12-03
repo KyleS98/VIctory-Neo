@@ -12,6 +12,8 @@
 //! What the records charge the list's budget is as for records clamped
 //! alone, times the executions that read them.
 
+use std::collections::hash_map::Entry;
+
 use windows::Win32::Graphics::Direct3D12::*;
 
 use super::{Clamp, uav_barrier};
@@ -200,10 +202,10 @@ pub(crate) struct Table {
     /// The host copies it can read, by number ([`crate::shadow::Shadow::id`];
     /// 0: none).
     sources: [u64; SOURCES],
-    /// How many executions each job is charged for so far.
-    times: Vec<u32>,
-    /// The job of a record (source, offset, kind).
-    known: std::collections::HashMap<(u32, u32, u32), u32>,
+    /// Slots assigned, including older jobs that reached [`TIMES`].
+    jobs: u32,
+    /// The current job's slot and charge count for each record (source, offset, kind).
+    known: std::collections::HashMap<(u32, u32, u32), (u32, u32)>,
 }
 
 impl Table {
@@ -230,20 +232,29 @@ impl Table {
         let key = (source, offset, kind);
         let table = self.at as *mut u32;
         let place = |i: u32| u64::from(self.base + i * SLOT);
-        if let Some(&i) = self.known.get(&key)
-            && self.times[i as usize] < TIMES
-        {
-            self.times[i as usize] += 1;
-            // SAFETY: the job's own word of the table ([`Table::new`]).
-            unsafe { table.add(4 + 4 * i as usize).write_volatile(job(source, kind, self.times[i as usize])) };
-            return Some(place(i));
+        let i = self.jobs;
+        match self.known.entry(key) {
+            Entry::Occupied(mut entry) => {
+                let (slot, times) = entry.get_mut();
+                if *times < TIMES {
+                    *times += 1;
+                    // SAFETY: the job's own word of the table ([`Table::new`]).
+                    unsafe { table.add(4 + 4 * *slot as usize).write_volatile(job(source, kind, *times)) };
+                    return Some(place(*slot));
+                }
+                if i == JOBS {
+                    return None;
+                }
+                *entry.get_mut() = (i, 1);
+            }
+            Entry::Vacant(entry) => {
+                if i == JOBS {
+                    return None;
+                }
+                entry.insert((i, 1));
+            }
         }
-        let i = self.times.len() as u32;
-        if i == JOBS {
-            return None;
-        }
-        self.times.push(1);
-        self.known.insert(key, i);
+        self.jobs += 1;
         // SAFETY: inside the table: fewer than [`JOBS`] jobs before it.
         unsafe {
             let to = table.add(4 + 4 * i as usize);
