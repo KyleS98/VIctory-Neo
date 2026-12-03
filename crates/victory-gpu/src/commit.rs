@@ -75,7 +75,7 @@ pub fn said() -> Option<String> {
     keep_log_file();
     let wanted = if crate::console::current() == crate::console::Console::SeriesS { WANTED_S } else { WANTED_X };
     let grown = make_room(wanted);
-    let (available, limit, ram) = status()?;
+    let CommitStatus { available, limit, ram, .. } = status()?;
     if let Some((before, after)) = grown
         && after >= wanted
     {
@@ -109,8 +109,10 @@ pub fn said() -> Option<String> {
 /// until Windows restarts; so the world's load then finds the room, where before it ran into
 /// the limit and what was refused right then ended the game (the layer's allocations, the
 /// title's, or the display driver's: "device removed"). A page file of a fixed size does not
-/// grow, and nothing comes of it but the warning. No RAM is taken: committed pages that are
-/// never touched are only promised. `VICTORY_PAGEFILE_GROW=0`: not done.
+/// grow, and nothing comes of it but the warning. If a job limits what the process can commit
+/// and it already has access to that much system commit, probing cannot make more room.
+/// No RAM is taken: committed pages that are never touched are only promised.
+/// `VICTORY_PAGEFILE_GROW=0`: not done.
 ///
 /// The commit left before and after, in bytes, when it did anything.
 pub fn make_room(wanted: u64) -> Option<(u64, u64)> {
@@ -118,8 +120,9 @@ pub fn make_room(wanted: u64) -> Option<(u64, u64)> {
     if std::env::var_os("VICTORY_PAGEFILE_GROW").is_some_and(|v| v == "0") {
         return None;
     }
-    let (before, _, _) = status()?;
-    if before >= wanted {
+    let initial = status()?;
+    let before = initial.available;
+    if before >= wanted || initial.job_limited {
         return None;
     }
     const STEP: usize = 512 << 20;
@@ -127,9 +130,13 @@ pub fn make_room(wanted: u64) -> Option<(u64, u64)> {
     let mut last = began;
     let mut held: Vec<usize> = Vec::new();
     loop {
-        let left = status().map_or(0, |s| s.0);
-        let would_have = left.saturating_add((held.len() * STEP) as u64);
-        if would_have >= wanted || last.elapsed() > std::time::Duration::from_secs(5) || began.elapsed() > std::time::Duration::from_secs(60) {
+        let current = status().unwrap_or_default();
+        let would_have = current.available.saturating_add((held.len() * STEP) as u64);
+        if current.job_limited
+            || would_have >= wanted
+            || last.elapsed() > std::time::Duration::from_secs(5)
+            || began.elapsed() > std::time::Duration::from_secs(60)
+        {
             break;
         }
         // SAFETY: a new private allocation of ours, never touched, freed below.
@@ -145,7 +152,7 @@ pub fn make_room(wanted: u64) -> Option<(u64, u64)> {
         // SAFETY: an allocation made above.
         unsafe { VirtualFree(at as *mut _, 0, MEM_RELEASE) };
     }
-    let after = status().map_or(before, |s| s.0);
+    let after = status().map_or(before, |s| s.available);
     tracing::info!(
         target: "victory_gpu::memory",
         before_mb = before >> 20,
@@ -159,8 +166,17 @@ pub fn make_room(wanted: u64) -> Option<(u64, u64)> {
 
 /// Commit left to this process, the commit limit, and RAM, in bytes: the PC's, or the
 /// process's own where a job holds it to less (`JOB_OBJECT_LIMIT_PROCESS_MEMORY`, which the
-/// PC's figures do not show).
-fn status() -> Option<(u64, u64, u64)> {
+/// PC's figures do not show). The job is limiting when there is enough system commit for its
+/// entire remaining allowance.
+#[derive(Default)]
+struct CommitStatus {
+    available: u64,
+    limit: u64,
+    ram: u64,
+    job_limited: bool,
+}
+
+fn status() -> Option<CommitStatus> {
     // SAFETY: the API fills a structure of ours whose length is set.
     let mut status: MEMORYSTATUSEX = unsafe { std::mem::zeroed() };
     status.dwLength = std::mem::size_of::<MEMORYSTATUSEX>() as u32;
@@ -168,11 +184,14 @@ fn status() -> Option<(u64, u64, u64)> {
         return None;
     }
     let (mut available, mut limit) = (status.ullAvailPageFile, status.ullTotalPageFile);
+    let mut job_limited = false;
     if let Some((cap, used)) = job_cap() {
-        available = available.min(cap.saturating_sub(used));
+        let allowance = cap.saturating_sub(used);
+        job_limited = allowance <= available;
+        available = available.min(allowance);
         limit = limit.min(cap);
     }
-    Some((available, limit, status.ullTotalPhys))
+    Some(CommitStatus { available, limit, ram: status.ullTotalPhys, job_limited })
 }
 
 /// The limit a job puts on this process's commit, and what it has committed, in bytes.
@@ -286,7 +305,7 @@ static GAVE_UP: AtomicBool = AtomicBool::new(false);
 /// so once, and tries `again` every 100 ms for up to 20 s, while Windows may grow its page
 /// file. True when `again` got the memory. Allocates nothing itself (an allocator calls it).
 pub fn wait_for_commit(size: usize, mut again: impl FnMut() -> bool) -> bool {
-    let (available, limit, ram) = status().unwrap_or((0, 0, 0));
+    let CommitStatus { available, limit, ram, .. } = status().unwrap_or_default();
     if !short_of_commit(available, limit, size as u64) {
         // Said too, once: what was left when a refusal was not the commit run out.
         if !TOLD.swap(true, Ordering::Relaxed) {
@@ -329,7 +348,7 @@ pub fn wait_for_commit(size: usize, mut again: impl FnMut() -> bool) -> bool {
                 say(format_args!(
                     "VIctory: memory to commit came back after {} ms ({} MB left to commit now); the game goes on",
                     began.elapsed().as_millis(),
-                    status().map_or(0, |s| s.0 >> 20)
+                    status().map_or(0, |s| s.available >> 20)
                 ));
             }
             return true;
@@ -340,7 +359,7 @@ pub fn wait_for_commit(size: usize, mut again: impl FnMut() -> bool) -> bool {
             "VIctory: no memory to commit came back in {} s ({} MB left to commit): the game cannot go on (see the \
              line above about the page file)",
             WAIT.as_secs(),
-            status().map_or(0, |s| s.0 >> 20)
+            status().map_or(0, |s| s.available >> 20)
         ));
     }
     false
