@@ -143,12 +143,14 @@ that changes the shaders** (the notes of such an update say so, as the one
 of 1 December did), and after a new graphics driver. `play ... --preload`
 does the same before starting the game.
 
-**If you ran this line before 3 December, run it once more.** On its own
-(not from `play ... --preload` or F1) it translated the shaders under other
-settings than the game starts with, so the game found none of them and
-translated them all again at its first start. From 3 December it takes the
-game's settings for that, and says so in its first line ("Translating with
-the settings the game starts with").
+**After the update of 3 December, run it once more, however you ran it
+before.** That update changes the shaders (the particles' light atlas, see
+[What Neo adds](#what-neo-adds)). Also, before it, this line on its own (not
+from `play ... --preload` or F1) translated the shaders under other settings
+than the game starts with, so the game found none of them and translated
+them all again at its first start. It now takes the game's settings for
+that, and says so in its first line ("Translating with the settings the
+game starts with").
 
 ### 5. Start the game from a shell
 
