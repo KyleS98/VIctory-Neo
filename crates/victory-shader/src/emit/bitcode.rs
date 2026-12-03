@@ -431,11 +431,52 @@ impl Module {
         }
     }
 
+    /// Reuse the original declaration by name while interning every requested signature.
+    pub(super) fn dx_op(&mut self, suffix: &str, ret: Ty, opcode_ty: Ty, args: &[V], attr: Attr) -> V {
+        const PREFIX: &[u8; 6] = b"dx.op.";
+        let mut inline = [0; 64];
+        let owned;
+        let name = if suffix.len() <= inline.len() - PREFIX.len() {
+            let end = PREFIX.len() + suffix.len();
+            inline[..PREFIX.len()].copy_from_slice(PREFIX);
+            inline[PREFIX.len()..end].copy_from_slice(suffix.as_bytes());
+            std::str::from_utf8(&inline[..end]).expect("prefix and suffix are UTF-8")
+        } else {
+            owned = format!("dx.op.{suffix}");
+            &owned
+        };
+
+        let existing = self.func_ids.get(name).copied();
+        if let Some(i) = existing {
+            let ty = self.funcs[i as usize].ty;
+            if let TypeDef::Func(found_ret, params) = &self.types[ty.0 as usize]
+                && let Some((first, rest)) = params.split_first()
+                && *found_ret == ret && *first == opcode_ty && rest.len() == args.len()
+                && rest.iter().zip(args).all(|(&t, &v)| t == self.type_of(v))
+            {
+                self.ptr(ty);
+                return V::Func(i);
+            }
+        }
+        let mut params = vec![opcode_ty];
+        params.extend(args.iter().map(|&a| self.type_of(a)));
+        let ty = self.func_ty(ret, params);
+        self.ptr(ty);
+        match existing {
+            Some(i) => V::Func(i),
+            None => self.insert_function(name, ty, Some(attr), false),
+        }
+    }
+
     /// A function declaration (or `main` with `body`), found by name.
     pub fn function(&mut self, name: &str, ty: Ty, attr: Option<Attr>, body: bool) -> V {
         if let Some(&i) = self.func_ids.get(name) {
             return V::Func(i);
         }
+        self.insert_function(name, ty, attr, body)
+    }
+
+    fn insert_function(&mut self, name: &str, ty: Ty, attr: Option<Attr>, body: bool) -> V {
         let i = self.funcs.len() as u32;
         self.funcs.push(Func {
             name: name.into(),
@@ -1169,6 +1210,32 @@ impl Writer {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn dx_op_reuses_the_first_declaration_and_interns_requested_types() {
+        for suffix in ["test.i32".to_owned(), "é".repeat(29), "é".repeat(29) + "x"] {
+            let mut module = Module::default();
+            let int = module.int(32);
+            let float = module.float();
+            let arg = module.i32(1);
+            let first_type = module.func_ty(int, vec![int, int]);
+            module.function(&suffix, first_type, None, false);
+            let name = format!("dx.op.{suffix}");
+            let first = module.function(&name, first_type, Some(Attr::ReadNone), true);
+            let V::Func(index) = first else { unreachable!() };
+            let first_pointer = TypeDef::Ptr(first_type, 0);
+
+            assert_eq!(module.dx_op(&suffix, float, int, &[arg], Attr::NoUnwind), first);
+            let other_type = Ty(module.type_ids[&TypeDef::Func(float, vec![int, int])]);
+            assert!(module.type_ids.contains_key(&TypeDef::Ptr(other_type, 0)));
+            assert!(!module.type_ids.contains_key(&first_pointer));
+
+            assert_eq!(module.dx_op(&suffix, int, int, &[arg], Attr::NoUnwind), first);
+            assert_eq!(module.type_of(first), Ty(module.type_ids[&first_pointer]));
+            let declared = &module.funcs[index as usize];
+            assert_eq!((&declared.name, declared.ty, declared.attr, declared.body), (&name, first_type, Some(Attr::ReadNone), true));
+        }
+    }
 
     #[test]
     fn vbr_and_blocks() {
