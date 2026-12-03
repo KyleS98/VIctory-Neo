@@ -1984,16 +1984,39 @@ mod state {
         one_range: i32,
         depth: *const u64,
     ) {
-        let handles: Vec<u64> = if one_range != 0 && !handles.is_null() {
-            // SAFETY: the title passes the first handle.
-            let first = unsafe { *handles };
-            (0..u64::from(count)).map(|i| first + 128 * i).collect()
+        // D3D12 binds up to eight render targets. Snapshot the handles
+        // before the state callback, even when they fit on the stack.
+        const INLINE_TARGETS: usize = 8;
+        let mut inline;
+        let overflow;
+        let handles: &[u64] = if count == 0 || handles.is_null() {
+            &[]
+        } else if count as usize <= INLINE_TARGETS {
+            inline = [0; INLINE_TARGETS];
+            let snapshot = &mut inline[..count as usize];
+            if one_range != 0 {
+                // SAFETY: a nonempty range has a first handle.
+                let first = unsafe { *handles };
+                for (i, slot) in snapshot.iter_mut().enumerate() {
+                    *slot = first + 128 * i as u64;
+                }
+            } else {
+                snapshot.copy_from_slice(items(handles, count));
+            }
+            snapshot
         } else {
-            items(handles, count).to_vec()
+            overflow = if one_range != 0 {
+                // SAFETY: a nonempty range has a first handle.
+                let first = unsafe { *handles };
+                (0..u64::from(count)).map(|i| first + 128 * i).collect::<Vec<_>>()
+            } else {
+                items(handles, count).to_vec()
+            };
+            &overflow
         };
         // SAFETY: the title passes a handle or null.
         let depth = unsafe { depth.as_ref() }.copied().unwrap_or(0);
-        with_set_state(this, |list, s| s.set_targets(list, &handles, depth));
+        with_set_state(this, |list, s| s.set_targets(list, handles, depth));
     }
     pub(super) extern "system" fn draw(
         this: This,
