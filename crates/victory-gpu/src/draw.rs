@@ -5934,7 +5934,7 @@ impl State {
             return false;
         };
         if kind == MESH && (mesh_test() == 1 || !mesh_kept(self.pipeline)) {
-            why("mesh draws are switched off (VICTORY_MESH_TEST=skip)");
+            why("mesh draw skipped by VICTORY_MESH_TEST");
             return false;
         }
         // One record without a count: clamped in a batch (`batches`).
