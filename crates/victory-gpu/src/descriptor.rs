@@ -126,6 +126,18 @@ pub(crate) fn heap<'a>(this: This) -> &'a Heap {
 }
 
 impl Heap {
+    /// Representable title handles beyond the fitted host mirror.
+    #[cfg(windows)]
+    pub(crate) fn unmirrored_handles(&self, host_count: u32) -> Option<std::ops::RangeInclusive<u64>> {
+        if host_count >= self.desc.count {
+            return None;
+        }
+        let stride = u64::from(increment(self.desc.kind)?);
+        let first = self.start.checked_add(u64::from(host_count) * stride)?;
+        let last = self.start.saturating_add(u64::from(self.desc.count) * stride - 1);
+        Some(first..=last)
+    }
+
     /// Whether this is a sampler heap.
     pub(crate) fn samplers(&self) -> bool {
         self.desc.kind == SAMPLERS

@@ -129,17 +129,15 @@ impl TableGroup {
     }
 
     fn needs_snapshot(&self, heap: &crate::descriptor::Heap, host_count: u32, table: u64) -> bool {
-        let index_at = |dword: u32| {
-            table
-                .checked_add(u64::from(dword) * 4)
-                .and_then(|end| heap.index(end))
+        let Some(handles) = heap.unmirrored_handles(host_count) else {
+            return false;
         };
-        match index_at(self.max_dword) {
-            Some(i) => i >= host_count,
-            None => self
-                .entries
-                .iter()
-                .any(|u| index_at(u.table_offset_dwords).is_some_and(|i| i >= host_count)),
+        let handle = |dword: u32| table.checked_add(u64::from(dword) * 4);
+        match handle(self.max_dword) {
+            Some(max) if max <= *handles.end() => max >= *handles.start(),
+            _ => self.entries.iter().any(|u| {
+                handle(u.table_offset_dwords).is_some_and(|end| handles.contains(&end))
+            }),
         }
     }
 }
