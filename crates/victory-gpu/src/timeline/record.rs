@@ -71,15 +71,56 @@ static NEXT: AtomicUsize = AtomicUsize::new(0);
 static STACK: AtomicPtr<[usize; DEPTH]> = AtomicPtr::new(std::ptr::null_mut());
 static NEXT_STACK: AtomicUsize = AtomicUsize::new(0);
 
-/// [`ticks`] per second.
-pub(super) fn frequency() -> u64 {
-    static TICKS: OnceLock<u64> = OnceLock::new();
-    *TICKS.get_or_init(|| {
+struct TickThreshold(u64);
+
+impl TickThreshold {
+    fn from_micros(frequency: u64, micros: u64) -> Self {
+        // Store the last tick below the threshold. If the product overflows,
+        // even the old saturated tick-to-microsecond conversion cannot reach it.
+        let below = frequency.checked_mul(micros).map_or(u64::MAX, |scaled| (scaled - 1) / 1_000_000);
+        Self(below)
+    }
+
+    fn reached(&self, ticks: u64) -> bool {
+        ticks > self.0
+    }
+}
+
+struct Clock {
+    frequency: u64,
+    span: TickThreshold,
+    call_gap: TickThreshold,
+    stack: TickThreshold,
+    wait: TickThreshold,
+    kernel: TickThreshold,
+    poll_gap: TickThreshold,
+    poll_run: TickThreshold,
+}
+
+fn clock() -> &'static Clock {
+    static CLOCK: OnceLock<Clock> = OnceLock::new();
+    CLOCK.get_or_init(|| {
         let mut ticks = 0;
         // SAFETY: a valid out pointer.
         unsafe { windows_sys::Win32::System::Performance::QueryPerformanceFrequency(&mut ticks) };
-        ticks.max(1) as u64
+        let frequency = ticks.max(1) as u64;
+        let threshold = |micros| TickThreshold::from_micros(frequency, micros);
+        Clock {
+            frequency,
+            span: threshold(5),
+            call_gap: threshold(10),
+            stack: threshold(50),
+            wait: threshold(2),
+            kernel: threshold(20),
+            poll_gap: threshold(1_000),
+            poll_run: threshold(100),
+        }
     })
+}
+
+/// [`ticks`] per second.
+pub(super) fn frequency() -> u64 {
+    clock().frequency
 }
 
 /// The performance counter: the clock the card's is calibrated against.
@@ -88,10 +129,6 @@ pub(crate) fn ticks() -> u64 {
     // SAFETY: a valid out pointer.
     unsafe { windows_sys::Win32::System::Performance::QueryPerformanceCounter(&mut ticks) };
     ticks as u64
-}
-
-pub(super) fn micros(ticks: u64) -> u64 {
-    ticks.saturating_mul(1_000_000) / frequency()
 }
 
 /// Whether events are recorded now.
@@ -169,11 +206,6 @@ fn stack() -> u32 {
     at as u32 + 1
 }
 
-/// Shorter spans of ours are not kept (microseconds).
-const SHORTEST: u64 = 5;
-/// The stack of a wait or a list call this long is kept (microseconds).
-const DEEP: u64 = 50;
-
 /// A span of ours: from where it is made until it is dropped.
 pub struct Span {
     name: &'static str,
@@ -206,7 +238,7 @@ impl Span {
         let began = std::mem::take(&mut self.began);
         if began != 0 {
             let now = ticks();
-            if micros(now - began) >= SHORTEST {
+            if clock().span.reached(now - began) {
                 put(Kind::Span, self.name, (began, now), 0, 0, 0);
             }
         }
@@ -222,15 +254,13 @@ impl Drop for Span {
     }
 }
 
-/// List calls closer than this (microseconds) are one event.
-const RUN_GAP: u64 = 10;
-
 /// A list call of the title's that took `took` has returned.
 pub(crate) fn called(took: std::time::Duration) {
     if !on() {
         return;
     }
-    let inside = (took.as_nanos() as u64).saturating_mul(frequency()) / 1_000_000_000;
+    let clock = clock();
+    let inside = (took.as_nanos() as u64).saturating_mul(clock.frequency) / 1_000_000_000;
     let t1 = ticks();
     let t0 = t1 - inside;
     thread_local! {
@@ -239,7 +269,7 @@ pub(crate) fn called(took: std::time::Duration) {
     }
     RUN.with(|run| {
         let (from, to, calls, sum) = run.get();
-        if calls > 0 && micros(t0.saturating_sub(to)) < RUN_GAP {
+        if calls > 0 && !clock.call_gap.reached(t0.saturating_sub(to)) {
             run.set((from, t1, calls + 1, sum + inside));
             return;
         }
@@ -248,7 +278,7 @@ pub(crate) fn called(took: std::time::Duration) {
         }
         run.set((t0, t1, 1, inside));
     });
-    if micros(inside) >= DEEP {
+    if clock.stack.reached(inside) {
         put(Kind::Span, "a long list call", (t0, t1), 0, 0, stack());
     }
 }
@@ -277,9 +307,10 @@ impl Drop for CardWait {
 /// This thread waited on `object` with `name` since `t0`.
 pub(super) fn waited(name: &'static str, object: u64, t0: u64) {
     let t1 = ticks();
-    let us = micros(t1 - t0);
-    if us >= 2 {
-        let stack = if us >= DEEP { stack() } else { 0 };
+    let elapsed = t1 - t0;
+    let clock = clock();
+    if clock.wait.reached(elapsed) {
+        let stack = if clock.stack.reached(elapsed) { stack() } else { 0 };
         put(Kind::Wait, name, (t0, t1), object, CARD.with(Cell::get), stack);
     }
 }
@@ -293,7 +324,7 @@ pub(super) fn woken(name: &'static str, object: u64) {
 /// A call of the kernel's on `bytes` began at `t0`.
 pub(super) fn kernel(name: &'static str, bytes: u64, t0: u64) {
     let t1 = ticks();
-    if micros(t1 - t0) >= 20 {
+    if clock().kernel.reached(t1 - t0) {
         put(Kind::Kernel, name, (t0, t1), bytes, 0, 0);
     }
 }
@@ -334,11 +365,12 @@ pub(crate) fn polled(at: usize, value: u64) {
     let t = ticks();
     SAME.with(|same| {
         let (fence, was, from, to) = same.get();
-        if (fence, was) == (at, value) && micros(t.saturating_sub(to)) < 1000 {
+        let clock = clock();
+        if (fence, was) == (at, value) && !clock.poll_gap.reached(t.saturating_sub(to)) {
             same.set((at, value, from, t));
             return;
         }
-        if fence != 0 && micros(to.saturating_sub(from)) >= 100 {
+        if fence != 0 && clock.poll_run.reached(to.saturating_sub(from)) {
             put(Kind::Poll, "asks a fence", (from, to), fence as u64, was, 0);
         }
         same.set((at, value, t, t));
@@ -615,6 +647,7 @@ pub(super) fn make_room() {
 
 /// Recording starts.
 pub(super) fn begin() {
+    clock();
     ON.store(true, Ordering::SeqCst);
 }
 
@@ -688,7 +721,20 @@ pub(super) fn stood_at(object: u64) -> bool {
 
 #[cfg(test)]
 mod tests {
-    use super::{Path, capture_path, parse};
+    use super::{Path, TickThreshold, capture_path, parse};
+
+    #[test]
+    fn tick_thresholds_match_rounded_microseconds() {
+        for micros in [2u64, 5, 10, 20, 50, 100, 1_000] {
+            for frequency in [1, 32_768, 3_579_545, 10_000_000, 24_000_000, u64::MAX / micros, u64::MAX / micros + 1] {
+                let threshold = TickThreshold::from_micros(frequency, micros);
+                let tick = (u128::from(frequency) * u128::from(micros)).div_ceil(1_000_000) as u64;
+                for elapsed in [0, tick - 1, tick, tick + 1, u64::MAX / 1_000_000, u64::MAX] {
+                    assert_eq!(threshold.reached(elapsed), elapsed.saturating_mul(1_000_000) / frequency >= micros);
+                }
+            }
+        }
+    }
 
     #[test]
     fn a_timeline_is_asked_for_by_seconds_frames_and_a_file() {
