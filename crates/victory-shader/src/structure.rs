@@ -729,7 +729,7 @@ impl<'a> Lanes<'a> {
                     execs[b][i] = Some(e);
                     now = Some(e);
                 }
-                self.step(inst, now);
+                self.step(inst, now, execs[b][i]);
                 if let Some(k) = self.key(|r| inst.write(r), EXEC) {
                     now = self.masks.get(&k).or(self.other.get(&k)).copied();
                 }
@@ -1270,8 +1270,9 @@ impl<'a> Lanes<'a> {
         })
     }
 
-    /// Records the masks `inst` defines; `exec` is EXEC there, if known.
-    fn step(&mut self, inst: &Inst, exec: Option<Bool>) {
+    /// Records the masks `inst` defines. `exec` is the current mask if
+    /// known, and `read_exec` is the mask read by this instruction.
+    fn step(&mut self, inst: &Inst, exec: Option<Bool>, read_exec: Option<Bool>) {
         let name = inst.name();
         match &inst.fields {
             Fields::Sop { src, .. } => {
@@ -1345,7 +1346,7 @@ impl<'a> Lanes<'a> {
                 }
             }
             Fields::Valu(v) => {
-                let exec = self.exec(inst);
+                let exec = read_exec.unwrap_or(Bool::TRUE);
                 let lane = |l: &mut Self, k: Key| {
                     let born = l.born(k.0);
                     let a = l.b.atom(Atom::Lane(k.0), born);
