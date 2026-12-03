@@ -795,9 +795,12 @@ impl Shown {
         let section = Arc::as_ptr(&slice.section) as usize;
         let page = slice.index;
         let short = self.pages.get(&(section, page)).into_iter().flatten().copied();
-        short.chain(self.long.iter().filter_map(move |&(base, len, of, first)| {
-            (of == section && (first..first + len / PAGE).contains(&page)).then(|| base + (page - first) * PAGE)
-        }))
+        short.chain(
+            self.long
+                .iter()
+                .filter(move |&&(_, len, of, first)| of == section && (first..first + len / PAGE).contains(&page))
+                .map(move |&(base, _, _, first)| base + (page - first) * PAGE),
+        )
     }
 }
 
