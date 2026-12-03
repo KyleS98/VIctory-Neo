@@ -1544,7 +1544,8 @@ impl Staging {
     /// ([`unchanged`]).
     fn note_held(&self) {
         let hash = self.last.lock().unwrap_or_else(|e| e.into_inner()).hash;
-        *self.holds.lock().unwrap_or_else(|e| e.into_inner()) = hash.map(|hash| (self.first, hash));
+        *self.holds.lock().unwrap_or_else(|e| e.into_inner()) =
+            hash.map(|hash| (self.first, self.read, hash));
     }
 
     /// Detiles the texture memory into the staging buffer if it changed
@@ -2110,42 +2111,35 @@ fn staged_from(resource: This) -> u32 {
 /// byte, and a texture uploaded again costs a staging buffer, a detiling and
 /// a copy more than this look.) `VICTORY_TEXTURE_SAME=0`: not asked.
 pub(crate) fn unchanged(resource: This, first: u32) -> bool {
-    static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
-    if !*ON.get_or_init(|| std::env::var_os("VICTORY_TEXTURE_SAME").is_none_or(|v| v != "0")) {
-        return false;
-    }
-    let Some(copy) = crate::resource::made_copy(resource) else {
-        return false;
-    };
-    let Some((from, held)) = *copy.holds.lock().unwrap_or_else(|e| e.into_inner()) else {
-        return false;
-    };
-    let Some((memory, desc)) = crate::resource::texture_memory(resource) else {
-        return false;
-    };
-    let Some(layout) = crate::resource::texture_layout(&desc) else {
-        return false;
-    };
-    let layout = &layout.planes[0].layout;
-    if from > crate::resource::read_from(layout, first).max(copy.base) {
-        return false;
-    }
-    let size = layout.bytes_from(from) as usize;
-    with_read(size, |read| {
-        if crate::host::read_there(memory, read) == 0 {
-            return false;
-        }
-        digest(read) == held
-    })
+    unchanged_span(resource, first).is_some()
 }
 
-/// Where the levels from `first` on of a title texture are: address and
-/// bytes.
-pub(crate) fn title_span(resource: This, first: u32) -> Option<(u64, u64)> {
+/// On a match, returns the title span for the requested view. The digest
+/// covers the level range previously uploaded, which can differ from the view.
+pub(crate) fn unchanged_span(resource: This, first: u32) -> Option<(u64, u64)> {
+    static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    if !*ON.get_or_init(|| std::env::var_os("VICTORY_TEXTURE_SAME").is_none_or(|v| v != "0")) {
+        return None;
+    }
+    let copy = crate::resource::made_copy(resource)?;
+    let (from, bytes, held) = (*copy.holds.lock().unwrap_or_else(|e| e.into_inner()))?;
     let (memory, desc) = crate::resource::texture_memory(resource)?;
-    let layout = crate::resource::texture_layout(&desc)?;
-    let layout = &layout.planes[0].layout;
-    Some((memory as u64, layout.bytes_from(crate::resource::read_from(layout, first))))
+    let view_bytes = if first == 0 && from == 0 {
+        // Staging recorded the same first-plane span as a view from mip zero.
+        bytes as u64
+    } else {
+        let texture = crate::resource::texture_layout(&desc)?;
+        let layout = &texture.planes[0].layout;
+        let wanted = crate::resource::read_from(layout, first);
+        if from > wanted.max(copy.base) {
+            return None;
+        }
+        layout.bytes_from(wanted)
+    };
+    with_read(bytes, |read| {
+        (crate::host::read_there(memory, read) != 0 && digest(read) == held)
+            .then_some((memory as u64, view_bytes))
+    })
 }
 
 pub(crate) fn is_staged(resource: This) -> bool {

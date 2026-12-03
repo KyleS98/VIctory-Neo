@@ -4018,8 +4018,9 @@ impl State {
                 (Some(_), Some(View::Placed(_, _, desc))) => crate::resource::first_mip(desc),
                 _ => 0,
             };
-            let same = !tabled && timed(2, || crate::texture::unchanged(resource, first));
-            if same {
+            if !tabled
+                && let Some((at, len)) = timed(2, || crate::texture::unchanged_span(resource, first))
+            {
                 HEAP_TEXTURES_SAME.fetch_add(1, Ordering::Relaxed);
                 outcome(slot_outcome::SAME);
                 if let (Some(sync), Some(key), Some(handle)) = (sync.as_deref_mut(), bake_key, heap.handle(index)) {
@@ -4044,8 +4045,7 @@ impl State {
                 }
                 let again = partly.map(|mapped| (frame + 1, mapped));
                 let memory = rest(2, || {
-                    let memory = if again.is_none() && heap_recheck() { crate::texture::title_span(resource, first) } else { None };
-                    memory.map(|(at, len)| (at, len, crate::texture::fingerprint(at, len)))
+                    (again.is_none() && heap_recheck()).then(|| (at, len, crate::texture::fingerprint(at, len)))
                 });
                 tells.tell(index, write, match memory {
                     Some((at, len, print)) => Told::Recheck(frame + again_in, (at, len), print, 0, frame),
