@@ -1812,3 +1812,21 @@ profiler, and A/B switches that flip while the game runs.
     performance, and without an upscaler the picture stays 1920x1080, with a
     `note` line at the start; `--set VICTORY_S_FULL_SCENE=1` leaves it as
     asked. With it the same options started and ran at 38.5 frames a second.
+
+57. **The card's memory by part, in the log** (3 December;
+    [issue 10](https://github.com/KyleS98/VIctory-Neo/issues/10)). Every
+    five seconds, beside the texture queue's room line: `the card's memory
+    by part: N MB in use = ... MB texture copies + ... MB render targets and
+    textures the host writes + ... MB copies of title memory + ... MB free in
+    texture blocks + ... MB the rest` (the layer's own buffers, the
+    upscaler, frame generation, the swap chain, the driver's). On an RX 6600
+    with FSR 3 frame generation the room line said 6,957 MB in use, 1,691 MB
+    of it texture copies: the floor the queue always allows textures, a
+    quarter of the budget, so new textures waited for the rest of the
+    session, and the line did not say what held the other 5.2 GB. On the
+    8 GB stand-in here (the RTX 3090 Ti held to a 7,127 MB budget, Series S,
+    FSR 3 frame generation): 5,969 MB = 2,427 texture copies + 1,335 render
+    targets + 995 copies of title memory + 0 free + 1,212 the rest. On the
+    whole card at 2560x1440: 15,122 MB = 10,093 + 1,660 + 2,183 + 18 +
+    1,168. The counts are the ones the room test and the copies' line keep
+    already.
