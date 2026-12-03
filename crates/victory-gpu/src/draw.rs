@@ -1969,7 +1969,7 @@ impl State {
     fn user_value(&self, compute: bool, slot: u8, root: RootType, dword: u32) -> u32 {
         match (self.roots_ref(compute).get(usize::from(slot)), root) {
             (Some(Root::Table(handle)), RootType::Table) => match self.heap_of(*handle) {
-                Some(heap) => (handle - heap.start) as u32,
+                Some((heap, _)) => (handle - heap.start) as u32,
                 None => {
                     once!(
                         handle = format_args!("{handle:#x}"),
@@ -2113,13 +2113,13 @@ impl State {
         crate::memory::ready(list, heap, &addresses, &written, &constants, use_, t.threads)
     }
 
-    /// The bound heap holding `handle`.
-    fn heap_of(&self, handle: u64) -> Option<&'static crate::descriptor::Heap> {
+    /// The first bound heap holding `handle` and its descriptor index.
+    fn heap_of(&self, handle: u64) -> Option<(&'static crate::descriptor::Heap, u32)> {
         self.heaps
             .iter()
             .filter(|&&h| h != 0)
             .map(|&h| crate::descriptor::heap(h as This))
-            .find(|h| h.index(handle).is_some())
+            .find_map(|heap| heap.index(handle).map(|index| (heap, index)))
     }
 
     /// The draw that makes a mirror view's material mask reads the view's
@@ -5115,10 +5115,10 @@ impl State {
             return;
         };
         let handle = table + u64::from(u.table_offset_dwords) * 4;
-        let Some(heap) = self.heap_of(handle) else {
+        let Some((heap, index)) = self.heap_of(handle) else {
             return;
         };
-        let (Some(host), Some(index)) = (heap.host(), heap.index(handle)) else {
+        let Some(host) = heap.host() else {
             return;
         };
         if let Some(view) = host.mirror(index, handle, true) {
@@ -5155,7 +5155,7 @@ impl State {
             let slot = group.slot;
             let needs_snapshot = group.has_cbv
                 || match self.roots_ref(compute).get(usize::from(slot)) {
-                    Some(&Root::Table(table)) => self.heap_of(table).is_some_and(|heap| {
+                    Some(&Root::Table(table)) => self.heap_of(table).is_some_and(|(heap, _)| {
                         heap.host()
                             .is_some_and(|host| group.needs_snapshot(heap, host.count(), table))
                     }),
@@ -5181,7 +5181,7 @@ impl State {
                 continue;
             };
             let entries = &group.entries;
-            let Some(heap) = self.heap_of(table) else {
+            let Some((heap, title_index)) = self.heap_of(table) else {
                 continue;
             };
             if heap.samplers() || (table - heap.start) % 32 != 0 {
@@ -5286,7 +5286,7 @@ impl State {
                 .push((std::ptr::from_ref(heap) as usize, host.id(), first, n));
             // The title's own slots of this table: what the draw reads of
             // them it brings up to date here, in the dynamic slots.
-            let title_first = heap.index(table).filter(|first| first + n <= host.count());
+            let title_first = (title_index + n <= host.count()).then_some(title_index);
             // They are such a table's, whatever they hold. (Of a big one,
             // which may lie over slots shaders pick by index, only the ones
             // the shader names.)
