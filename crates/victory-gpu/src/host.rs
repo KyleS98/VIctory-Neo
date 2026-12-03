@@ -11123,19 +11123,25 @@ impl Meter {
         self.since.elapsed() >= std::time::Duration::from_secs(1)
     }
 
-    /// Counts a presented frame.
-    fn frame(&mut self, hwnd: HWND) {
+    /// Counts a frame when the host accepted its present.
+    fn frame(&mut self, hwnd: HWND, accepted: bool) {
         #[cfg(feature = "diagnostics")]
-        tracing::debug!(target: "victory_gpu::frame", token = crate::frame::current(), "present");
+        tracing::debug!(target: "victory_gpu::frame", token = crate::frame::current(), accepted, "present");
         #[cfg(feature = "diagnostics")]
         crate::copystat::presented();
         #[cfg(feature = "diagnostics")]
         crate::region::frame_ends();
-        self.frames += 1;
         #[cfg(feature = "diagnostics")]
         {
             self.copy_stats_frames += 1;
         }
+        if !accepted {
+            if self.last.elapsed() >= Duration::from_secs(1) {
+                METER_FPS_TENTHS.store(0, Ordering::Relaxed);
+            }
+            return;
+        }
+        self.frames += 1;
         let now = std::time::Instant::now();
         let interval = (now - self.last).as_secs_f32() * 1000.0;
         self.intervals.push(interval);
@@ -12005,14 +12011,15 @@ impl Host {
                 video,
             );
             let called = crate::streamline::present_called(&presenting);
-            let shown = p.swap_chain.Present(0, if p.presents_tearing { DXGI_PRESENT_ALLOW_TEARING } else { DXGI_PRESENT(0) });
+            let mut shown = p.swap_chain.Present(0, if p.presents_tearing { DXGI_PRESENT_ALLOW_TEARING } else { DXGI_PRESENT(0) });
             if shown.is_err() && p.presents_tearing {
                 // A white window on an RTX 5070 at 1440p (2026-11-28): presents that may tear
                 // were not shown. The rest of the run presents at the next refresh.
                 tracing::warn!(code = %shown, frame, "a present shown at once was refused; presenting at the next refresh for the rest of the run");
                 p.presents_tearing = false;
-                let _ = p.swap_chain.Present(0, DXGI_PRESENT(0));
-            } else if shown.is_err() && !p.present_refused {
+                shown = p.swap_chain.Present(0, DXGI_PRESENT(0));
+            }
+            if shown.is_err() && !p.present_refused {
                 p.present_refused = true;
                 tracing::warn!(code = %shown, frame, "a present was refused (logged once)");
             }
@@ -12020,10 +12027,11 @@ impl Host {
             crate::streamline::present_ends(presenting);
             crate::streamline::fsr::presented(&p.swap_chain, frame);
             showing.next("the frame meter");
-            p.panel.frame(p.meter.line_due());
+            let accepted = shown.is_ok();
+            p.panel.frame(accepted && p.meter.line_due());
             p.advisor.frame();
             p.menu.frame();
-            p.meter.frame(p.hwnd);
+            p.meter.frame(p.hwnd, accepted);
             showing.end();
             #[cfg(feature = "diagnostics")]
             return Some(probe.is_some_and(|b| crate::capture::black(&b)));
