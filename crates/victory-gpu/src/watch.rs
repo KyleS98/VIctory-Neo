@@ -1983,8 +1983,18 @@ impl Blocks {
     }
 
     fn insert_all(&mut self, blocks: std::ops::Range<usize>) {
-        for block in blocks {
-            self.insert(block);
+        let mut at = blocks.start;
+        while at < blocks.end {
+            let first = at % Self::IN_PIECE;
+            let len = (blocks.end - at).min(Self::IN_PIECE - first);
+            let last = first + len;
+            let piece = self.0.entry(at / Self::IN_PIECE)
+                .or_insert_with(|| Box::new([0; Self::WORDS]));
+            let first_word = first / 64;
+            for (i, word) in piece[first_word..last.div_ceil(64)].iter_mut().enumerate() {
+                *word |= in_word((first_word + i) * 64, first, last);
+            }
+            at += len;
         }
     }
 
@@ -2786,9 +2796,9 @@ fn protect_here(g: &mut Guards, from: usize, to: usize, soft: &[(usize, usize)])
         }
         done
     };
-    let note = |g: &mut Guards, from: usize, to: usize| {
-        g.protected.insert_all(from..to);
-        g.clean.insert_all(from..to);
+    let note_one = |g: &mut Guards, block| {
+        g.protected.insert(block);
+        g.clean.insert(block);
     };
     // Ahead of the protection (`PROTECTED`).
     (from..to).for_each(|block| PROTECTED.set(block));
@@ -2800,19 +2810,24 @@ fn protect_here(g: &mut Guards, from: usize, to: usize, soft: &[(usize, usize)])
     let any_soft = soft.iter().any(|&(at, n)| at < to * BLOCK && at + n > from * BLOCK);
     let in_books = |block: usize| soft.iter().any(|&(at, n)| at <= block * BLOCK && (block + 1) * BLOCK <= at + n);
     if !any_soft && set(from, to) {
-        note(g, from, to);
+        if to - from == 1 {
+            note_one(g, from);
+        } else {
+            g.protected.insert_all(from..to);
+            g.clean.insert_all(from..to);
+        }
         return;
     }
     let mut uncommitted_until = from;
     for block in from..to {
         if in_books(block) {
-            note(g, block, block + 1);
+            note_one(g, block);
             SOFT_GUARDS[0].fetch_add(1, std::sync::atomic::Ordering::Relaxed);
             continue;
         }
         // (Not one question a block of a region that is not there.)
         if block >= uncommitted_until && set(block, block + 1) {
-            note(g, block, block + 1);
+            note_one(g, block);
             continue;
         }
         PROTECTED.clear(block);
@@ -5110,6 +5125,10 @@ mod tests {
             let block = [0, 63, Blocks::IN_PIECE, 3 * Blocks::IN_PIECE - 70][next(4)] + next(140);
             if next(3) == 0 {
                 assert_eq!(set.remove(block), other.remove(&block));
+            } else if round % 7 == 0 {
+                let range = block..block + next(140);
+                set.insert_all(range.clone());
+                other.extend(range);
             } else {
                 assert_eq!(set.insert(block), other.insert(block));
             }
