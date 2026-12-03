@@ -157,44 +157,49 @@ impl Ripe {
 static UNRIPE: AtomicU64 = AtomicU64::new(0);
 
 /// The free ranges of a block: start and length, never two that touch.
-struct Ranges(BTreeMap<u64, u64>);
+struct Ranges {
+    by_start: BTreeMap<u64, u64>,
+    free_bytes: u64,
+}
 
 impl Ranges {
     fn new(size: u64) -> Ranges {
-        Ranges(BTreeMap::from([(0, size)]))
+        Ranges { by_start: BTreeMap::from([(0, size)]), free_bytes: size }
     }
 
     /// The lowest place for `len` bytes at a multiple of `align`.
     fn take(&mut self, len: u64, align: u64) -> Option<u64> {
-        let (start, size, at) = self.0.iter().find_map(|(&start, &size)| {
+        let (start, size, at) = self.by_start.iter().find_map(|(&start, &size)| {
             let at = start.next_multiple_of(align);
             (at + len <= start + size).then_some((start, size, at))
         })?;
-        self.0.remove(&start);
+        self.by_start.remove(&start);
         if at > start {
-            self.0.insert(start, at - start);
+            self.by_start.insert(start, at - start);
         }
         if at + len < start + size {
-            self.0.insert(at + len, start + size - at - len);
+            self.by_start.insert(at + len, start + size - at - len);
         }
+        self.free_bytes -= len;
         Some(at)
     }
 
     fn give(&mut self, mut start: u64, mut len: u64) {
-        if let Some((&before, &size)) = self.0.range(..start).next_back()
+        self.free_bytes += len;
+        if let Some((&before, &size)) = self.by_start.range(..start).next_back()
             && before + size == start
         {
-            self.0.remove(&before);
+            self.by_start.remove(&before);
             (start, len) = (before, len + size);
         }
-        if let Some(size) = self.0.remove(&(start + len)) {
+        if let Some(size) = self.by_start.remove(&(start + len)) {
             len += size;
         }
-        self.0.insert(start, len);
+        self.by_start.insert(start, len);
     }
 
     fn whole(&self, size: u64) -> bool {
-        self.0.get(&0) == Some(&size)
+        self.free_bytes == size
     }
 }
 
@@ -424,7 +429,7 @@ impl<B: Clone> Pool<B> {
             c.blocks += 1;
             c.empty += u64::from(block.free.whole(BLOCK));
             let mut free = 0;
-            for &len in block.free.0.values() {
+            for &len in block.free.by_start.values() {
                 free += len;
                 c.ranges += 1;
                 c.largest = c.largest.max(len);
@@ -557,7 +562,7 @@ pub(crate) fn texture_room() -> u64 {
 /// placed without a new block. Unlike [`texture_room`], pieces that rest are
 /// not in it, nor is free space split into ranges too small to use.
 pub(crate) fn texture_widest_free() -> u64 {
-    lock(&TEXTURES).blocks.iter().flatten().flat_map(|b| b.free.0.values()).copied().max().unwrap_or(0)
+    lock(&TEXTURES).blocks.iter().flatten().flat_map(|b| b.free.by_start.values()).copied().max().unwrap_or(0)
 }
 
 /// For the memory line: blocks of textures and of staging buffers, in MiB.
@@ -1749,7 +1754,7 @@ mod tests {
         for (i, block) in pool.blocks.iter().enumerate() {
             let Some(block) = block else { continue };
             let mut at = 0;
-            for (&start, &len) in &block.free.0 {
+            for (&start, &len) in &block.free.by_start {
                 if start > at {
                     taken.push((i, at, start));
                 }
