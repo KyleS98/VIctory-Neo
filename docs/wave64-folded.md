@@ -3,6 +3,20 @@
 Status: implemented 2026-11-27 (`crates/victory-shader/src/fold.rs`), on by
 default (`VICTORY_WAVE_FOLDED=0` turns it off). See "Implementation" at the end.
 
+Not for every program: folding doubles a program's registers, and past the 255
+an NVIDIA thread has the driver spills them. Since 3 December the particle light
+atlas programs (`ptfx_CS_lightAtlas_Sprite` and `_Trail`, 129 console VGPRs) are
+left out by default (`VICTORY_WAVE_FOLDED_SKIP` unset is `lightAtlas`; set it empty
+to fold them again): they run as two 32-lane halves instead, which is exact for
+them because each of their wave operations is a union each lane then filters by
+its own bits (upstream 38c1d10a, nyxctura; issue 25). Translating all of
+`shaders.rpf` with `VICTORY_WAVE_WHY=1` finds seven more of the title's 224
+folded programs past 128 console VGPRs: four of `water_shading`'s
+`CS_TransmissionVolumetrics` programs (129 to 165), the two
+`scattering_transmittance_system` gathers (193 and 216) and one of 139. They
+stay folded until each is measured; two of them, `_Tiled_LocalLights` (156) and
+the plain one (165), are made in the cell and the walk.
+
 ## Why
 
 The console's GPU runs most compute programs in waves of 64 lanes. NVIDIA
