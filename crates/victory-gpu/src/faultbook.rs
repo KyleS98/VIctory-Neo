@@ -80,7 +80,7 @@ fn record(what: What, a: usize, b: usize, c: u64) -> Record {
 
 pub(crate) fn note(what: What, a: usize, b: usize, c: u64) {
     let phase = PHASE.load(Relaxed);
-    if phase % 2 == 0 {
+    if phase.is_multiple_of(2) {
         return;
     }
     let record = record(what, a, b, c);
