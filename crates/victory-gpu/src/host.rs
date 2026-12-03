@@ -3755,16 +3755,16 @@ fn touches(ranges: &[(usize, usize)], from: usize, to: usize) -> bool {
 /// `ranges` with `more`, in order, joined where they overlap or touch.
 fn join_ranges(ranges: &mut Vec<(usize, usize)>, more: impl IntoIterator<Item = (usize, usize)>) {
     ranges.extend(more.into_iter().filter(|r| r.0 < r.1));
-    if ranges.is_empty() {
-        // Give back the allocation when no flight has ranges left.
-        *ranges = Vec::new();
-        return;
-    }
     coalesce_ranges(ranges);
 }
 
 /// `ranges` in order, joined where they overlap or touch, in place.
 fn coalesce_ranges(ranges: &mut Vec<(usize, usize)>) {
+    if ranges.is_empty() {
+        // Give back the allocation when no flight has ranges left.
+        *ranges = Vec::new();
+        return;
+    }
     ranges.sort_unstable();
     // The later range is passed first. Keep and extend the earlier one.
     ranges.dedup_by(|next, previous| {
