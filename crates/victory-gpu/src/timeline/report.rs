@@ -739,7 +739,7 @@ pub(super) fn chrome(
                     out,
                     ",\n{{\"ph\":\"X\",\"pid\":{pid},\"tid\":{tid},\"ts\":{ts:.1},\"dur\":{dur:.1},\"cat\":\"wait\",\"cname\":\"grey\",\
                      \"name\":\"wait\",\"args\":{{\"what\":\"{}\",\"object\":\"{:#x}\",\"fence\":\"{}\",\"at\":\"{}\"}}}}",
-                    e.name,
+                    escaped(e.name),
                     e.a,
                     e.b,
                     escaped(&site)
@@ -822,6 +822,16 @@ mod tests {
             cpu: 0,
             kind,
         }
+    }
+
+    #[test]
+    fn chrome_escapes_wait_labels() {
+        let trace = Trace::new(vec![event(Kind::Wait, r#"wait "copy" \ fence"#, 1, (20, 60), 5, 0)], &[]);
+        let mut json = Vec::new();
+        chrome(&trace, &mut Names::new(), &[], &Threads::default(), &mut json).unwrap();
+
+        let json = String::from_utf8(json).unwrap();
+        assert!(json.contains(r#""what":"wait \"copy\" \\ fence""#), "{json}");
     }
 
     fn causes(parts: &[Part]) -> Vec<(u32, u64, u64, &str)> {
