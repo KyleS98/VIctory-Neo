@@ -1668,3 +1668,16 @@ profiler, and A/B switches that flip while the game runs.
     that, for this choice only. The README's quick start now has the
     Windows settings this depends on (page file, Resizable BAR, developer
     mode).
+
+    Checked in game with the change's build: with the 12 GB card's budget
+    and `VICTORY_SHARED_BUDGET_MB=7475`, the default said so at the start
+    and the shared memory's peak was 7,223 MB, 40.2 frames a second, 4 over
+    50 ms (cw_s12_def1); Series X with the defaults 36.5 and 36.5 frames a
+    second against main's 36.1 to 36.7 that evening, the picture as main's
+    (cw2_x1, cw2_x2); and in a job whose per-process limit of 34 GiB stood
+    in for a PC short of commit, the start asked for 35,840 MB, could not
+    get it, and said so with the page file to set. (The first build kept
+    the decision's slow part inline in the windows' ask: 36.0 frames a
+    second twice, the card waiting 1.0 to 1.5 ms a frame where main's runs
+    waited 0.5 to 0.8, and 1.2 in one whose free memory fell to 2.4 GB. That
+    may have been the PC; the slow part is out of line now all the same.)

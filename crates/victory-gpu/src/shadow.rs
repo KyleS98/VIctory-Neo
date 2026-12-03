@@ -615,11 +615,20 @@ fn window_card_for(size: u64) -> Option<ID3D12Resource> {
 /// window never makes the host for this). Without Resizable BAR the card has
 /// no such memory (`GPUUploadHeapSupported`) and the windows stay where they
 /// were.
+#[inline]
 fn window_mapped_most() -> u64 {
     static MOST: std::sync::OnceLock<u64> = std::sync::OnceLock::new();
-    if let Some(&most) = MOST.get() {
-        return most;
+    match MOST.get() {
+        Some(&most) => most,
+        None => window_mapped_decide(&MOST),
     }
+}
+
+/// [`window_mapped_most`] the first time it can be decided, out of the way of
+/// the asks that come after.
+#[cold]
+#[inline(never)]
+fn window_mapped_decide(most: &std::sync::OnceLock<u64>) -> u64 {
     let asked = std::env::var("VICTORY_WINDOWS_BAR_MB").ok().and_then(|v| v.trim().parse::<u64>().ok());
     // (`VICTORY_SHARED_BUDGET_MB`, a test aid: the shared budget taken as this, for this
     // choice only, so a PC with more memory makes the choice of one of 16 GB.)
@@ -635,7 +644,7 @@ fn window_mapped_most() -> u64 {
     let shared_mb = shared_aid.unwrap_or(shared >> 20);
     let series_s = crate::console::current() == crate::console::Console::SeriesS;
     let mb = asked.unwrap_or_else(|| default_windows_bar_mb(shared_mb, card >> 20, series_s));
-    *MOST.get_or_init(|| {
+    *most.get_or_init(|| {
         if mb > 0 && asked.is_some() {
             tracing::info!(
                 target: "victory_gpu::memory",
