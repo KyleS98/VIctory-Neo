@@ -508,10 +508,12 @@ fn by_cause(parts: &[Part], label: &dyn Fn(u32) -> String) -> Vec<(String, u64)>
 /// The summary.
 pub(super) fn summary(trace: &Trace, names: &mut Names, stacks: &[[usize; DEPTH]], before: &Threads, after: &Threads) -> String {
     let mut text = String::new();
-    let Some((&(start, _), &(stop, _))) = trace.frames.first().zip(trace.frames.last()) else {
-        return "no frames\n".into();
+    let (start, stop) = match trace.frames.as_slice() {
+        [] => return "no frames\n".into(),
+        [_] => return "no complete frame intervals\n".into(),
+        [first, .., last] => (first.0, last.0),
     };
-    let frames = (trace.frames.len() - 1).max(1) as f64;
+    let frames = (trace.frames.len() - 1) as f64;
     let mut labels: HashMap<u32, String> = HashMap::new();
     for (&id, (_, name, begun)) in after.all.iter().chain(before.all.iter()) {
         labels.entry(id).or_insert_with(|| match name.is_empty() {
@@ -526,14 +528,12 @@ pub(super) fn summary(trace: &Trace, names: &mut Names, stacks: &[[usize; DEPTH]
     let _ = writeln!(text, "{} frames in {:.1} ms ({:.1} ms a frame); {} events", frames, ms(stop - start), ms(stop - start) / frames, trace.events.len());
 
     // The chains.
-    let mut all: Vec<Part> = Vec::new();
     for pair in trace.frames.windows(2) {
         let chain = trace.chain(pair[1].1, pair[1].0, pair[0].0);
         let _ = writeln!(text, "\nframe of {:.1} ms, present on {}: the chain it came out of, by cause", ms(pair[1].0 - pair[0].0), label(pair[1].1));
         for (cause, sum) in by_cause(&chain, &label).into_iter().take(24) {
             let _ = writeln!(text, "  {:7.2} ms  {cause}", ms(sum));
         }
-        all.extend(chain);
     }
     let whole = trace.chain(trace.frames.last().map_or(0, |f| f.1), stop, start);
     let _ = writeln!(text, "\nthe chain back through all frames, per frame, by cause");
@@ -1055,6 +1055,7 @@ mod tests {
         std::thread::sleep(std::time::Duration::from_millis(20));
         drop(held);
         let second = second.join().unwrap();
+        record::frame();
         let data = record::end();
         assert_eq!(data.lost, 0);
         let trace = Trace::new(data.events, &[]);
@@ -1074,5 +1075,13 @@ mod tests {
         assert!(json.starts_with(b"{\"traceEvents\""));
         let text = summary(&trace, &mut names, &data.stacks, &Threads::now(), &Threads::now());
         assert!(text.contains("frames in"));
+    }
+
+    #[test]
+    fn a_single_present_does_not_count_as_a_frame_interval() {
+        let trace = Trace::new(vec![event(Kind::Frame, "present", 1, (100, 100), 0, 0)], &[]);
+        let mut names = Names { known: HashMap::new(), symbols: None };
+        let threads = Threads::default();
+        assert_eq!(summary(&trace, &mut names, &[], &threads, &threads), "no complete frame intervals\n");
     }
 }
