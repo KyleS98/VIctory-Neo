@@ -19,7 +19,7 @@ median, 31 to 32 at the 95th percentile, 35 to 36 at the 99th), and 40 with the 
 | Translated shaders that wait less (per-lane loops proven once: the "waterfall shape") | shader recompilers of emulators | the card's time by command 27.6 to 24.4 ms a frame; 35.8 to 36.9 | on |
 | Write tracking without its one lock in the way (faults open their block unlocked, a faulting store done beside the guard, one page asked about, a queue of let-go objects to each thread) | dirty-page tracking of emulators and of virtual machines | 32.6 to 30.1 ms a frame together, by turns in one run | on |
 | Frames shown as soon as presented (a tearing swap chain; upstream's) | "VSync off" of every game | 38.5 against 37.7 | on |
-| Big card copies compared only where written lately (upstream pull request 501, ballsimulation) | (the layer's own) | 40.1 and 40.0 against 39.4 and 39.0 (two builds, a run each); the picture the same cell by cell | in the tree, off unless asked for (`VICTORY_LAZY_COMPARE_MB=64`, `VICTORY_LAZY_NARROW=1`) |
+| Big card copies compared only where written lately (upstream pull request 501, ballsimulation) | (the layer's own) | 40.1 and 40.0 against 39.4 and 39.0 (two builds, a run each); the picture the same cell by cell | in the tree, off unless asked for (`VICTORY_LAZY_COMPARE_MB=64`, `VICTORY_LAZY_NARROW=1`). Not together with `VICTORY_WC_BAR=1`: on an i5-13600KF with an RTX 3080 Ti the street lights went out, the cars' colours changed and the screen went black within about two minutes (issue 33) |
 | Compiler settings (thin link-time optimisation, one codegen unit, AVX2) and another allocator (mimalloc) | every shipped game | 31.7 to 31.9; the preparing thread 29.3 to 28.7 ms a frame | on |
 
 ## What did nothing, or harm
