@@ -6073,7 +6073,7 @@ impl State {
             }
             joined
         };
-        merge::count(verdict, joined);
+        merge::count(std::ptr::from_ref(list).addr(), verdict, joined);
         if !joined {
             let ran = match kind {
                 DRAW | INDEXED => self.prepare(list, kind == INDEXED),
