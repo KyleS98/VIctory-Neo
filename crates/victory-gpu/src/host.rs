@@ -720,7 +720,14 @@ fn bury(finished: u64) {
         let mut retired = queue.lock().unwrap_or_else(|e| e.into_inner());
         let n = retired.iter().take_while(|(at, _)| *at <= finished).count();
         if n != 0 {
-            done.extend(retired.drain(..n));
+            if n == retired.len() {
+                // Append the whole queue in bulk and keep its allocation for refills.
+                let mut batch = std::collections::VecDeque::from(done);
+                batch.append(&mut retired);
+                done = batch.into();
+            } else {
+                done.extend(retired.drain(..n));
+            }
         }
     }
     // (Dropped with no queue's lock held: a release each.)
