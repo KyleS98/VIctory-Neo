@@ -1,7 +1,7 @@
 //! What was recorded, put in order: the Chrome trace, and the text summary
 //! with the chain each present came out of.
 
-use std::collections::{BTreeMap, HashMap};
+use std::collections::{BTreeMap, BinaryHeap, HashMap};
 use std::fmt::Write as _;
 
 use super::record::{COMPUTE, COPY_QUEUE, DEPTH, Data, Event, Kind, frequency};
@@ -327,18 +327,32 @@ impl Trace {
         let spans = self.spans.get(&thread).unwrap_or(&none);
         // The spans that touch it (a span is at most some frames long).
         let end = spans.partition_point(|&i| self.events[i].t0 < to);
-        let touching: Vec<&Event> =
-            spans[..end].iter().map(|&i| &self.events[i]).filter(|e| e.t1 > from).collect();
+        let mut touching = Vec::new();
         let mut edges: Vec<u64> = vec![from, to];
-        for e in &touching {
+        for &i in &spans[..end] {
+            let e = &self.events[i];
+            if e.t1 <= from {
+                continue;
+            }
+            touching.push(i);
             edges.extend([e.t0, e.t1].iter().filter(|t| **t > from && **t < to));
         }
         edges.sort_unstable();
         edges.dedup();
+        let mut pending = touching.into_iter().peekable();
+        let mut active = BinaryHeap::new();
         let mut parts: Vec<Part> = Vec::new();
         for pair in edges.windows(2) {
             let (a, b) = (pair[0], pair[1]);
-            let inner = touching.iter().filter(|e| e.t0 <= a && e.t1 >= b).max_by_key(|e| (e.t0, std::cmp::Reverse(e.t1)));
+            // Trace::new stably sorts by (start, descending end), so the
+            // largest covering index wins, including the last exact tie.
+            while let Some(i) = pending.next_if(|&i| self.events[i].t0 <= a) {
+                active.push(i);
+            }
+            while active.peek().is_some_and(|&i| self.events[i].t1 < b) {
+                active.pop();
+            }
+            let inner = active.peek().map(|&i| &self.events[i]);
             let cause = match inner {
                 Some(e) if e.kind == Kind::Calls => {
                     // Of a run of list calls, the part that was ours.
@@ -856,6 +870,30 @@ mod tests {
 
     fn causes(parts: &[Part]) -> Vec<(u32, u64, u64, &str)> {
         parts.iter().map(|p| (p.thread, p.from, p.to, p.cause.as_str())).collect()
+    }
+
+    #[test]
+    fn doing_uses_the_last_exact_tie_and_resumes_the_covering_span() {
+        let events = vec![
+            event(Kind::Span, "outer", 1, (1, 15), 0, 0),
+            event(Kind::Span, "longer", 1, (3, 9), 0, 0),
+            event(Kind::Span, "first", 1, (3, 7), 0, 0),
+            event(Kind::Kernel, "last", 1, (3, 7), 0, 0),
+            event(Kind::Span, "crossing", 1, (6, 10), 0, 0),
+        ];
+        let trace = Trace::new(events, &[]);
+        let mut parts = Vec::new();
+        trace.doing(1, 2, 16, &mut parts);
+        assert_eq!(
+            causes(&parts),
+            [
+                (1, 15, 16, OUTSIDE),
+                (1, 10, 15, "outer"),
+                (1, 6, 10, "crossing"),
+                (1, 3, 6, "kernel: last"),
+                (1, 2, 3, "outer"),
+            ]
+        );
     }
 
     /// The present's thread waited for the title's, which waited for the
