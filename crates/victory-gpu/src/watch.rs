@@ -623,6 +623,13 @@ const AHEAD_GAP: usize = (8 << 20) / PAGE;
 /// The most one asking covers (its answer needs 8 bytes per 4 KiB page).
 const AHEAD_MAX: usize = (1 << 30) / PAGE;
 
+/// Called only while the submitting thread prepares a refresh group. The
+/// async first-asking mode and unit tests have other journal writers that
+/// can end a submission's asking independently of this thread.
+pub(crate) fn kept_for_refresh() -> bool {
+    !cfg!(test) && ASK_FIRST.get() != Some(&true) && JOURNAL.try_read().is_ok_and(|j| j.kept)
+}
+
 /// Asks the kernel about many ranges `(start, end)` at once, before the
 /// [`writes`] of each: ranges close together are one asking, and `writes`
 /// then answers from the journal until [`ask_ahead_done`]. The world's
@@ -862,6 +869,8 @@ pub(crate) fn ask_once(ranges: &[(usize, usize)]) {
     ask_rest(ranges);
 }
 
+static ASK_FIRST: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+
 /// `VICTORY_ASK_FIRST=1` (off by default; with [`once`]): a submission's one
 /// asking is begun as soon as the submission has the lock, on a thread kept
 /// for it ([`ask_first`]), beside the planning of the steps done on the card
@@ -883,8 +892,7 @@ pub(crate) fn ask_once(ranges: &[(usize, usize)]) {
 /// steps done on the card, which is made after the asking was begun, are
 /// asked there.
 pub(crate) fn first() -> bool {
-    static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
-    *ON.get_or_init(|| once() && std::env::var_os("VICTORY_ASK_FIRST").is_some_and(|v| v == "1"))
+    *ASK_FIRST.get_or_init(|| once() && std::env::var_os("VICTORY_ASK_FIRST").is_some_and(|v| v == "1"))
 }
 
 /// A submission's one asking, begun by [`ask_first`]: whether it is made.

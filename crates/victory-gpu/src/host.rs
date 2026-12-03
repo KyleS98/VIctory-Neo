@@ -10054,7 +10054,7 @@ impl Batch {
             FLUSHES[2].fetch_add((all - spans.len()) as u64, Ordering::Relaxed);
         }
         let ahead = spans.len() > 1;
-        if ahead {
+        if ahead && !crate::watch::kept_for_refresh() {
             let ranges: Vec<(usize, usize)> = spans.iter().filter(|r| r.0.asked_ahead()).map(|r| (r.1, r.2)).collect();
             crate::watch::ask_ahead(&ranges);
         }
@@ -10209,13 +10209,15 @@ impl Batch {
         let ahead = self.refreshes.len() > 1;
         if ahead {
             let started = std::time::Instant::now();
-            let ranges: Vec<(usize, usize)> = self
-                .refreshes
-                .iter()
-                .filter(|r| r.0.asked_ahead())
-                .map(|r| (r.1, r.2))
-                .collect();
-            crate::watch::ask_ahead(&ranges);
+            if !crate::watch::kept_for_refresh() {
+                let ranges: Vec<(usize, usize)> = self
+                    .refreshes
+                    .iter()
+                    .filter(|r| r.0.asked_ahead())
+                    .map(|r| (r.1, r.2))
+                    .collect();
+                crate::watch::ask_ahead(&ranges);
+            }
             PREPARING[0].fetch_add(started.elapsed().as_micros() as u64, Ordering::Relaxed);
         }
         if wide_refresh() && self.refreshes.len() >= 4 {
