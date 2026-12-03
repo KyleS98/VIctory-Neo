@@ -387,6 +387,14 @@ pub(crate) fn live_span_bytes() -> u64 {
         + WINDOW_MAPPED_BYTES.load(Ordering::Relaxed)
 }
 
+/// The card's memory held by copies of title memory now: the copies, the
+/// windows' and arenas' card sides ([`live_span_bytes`]), and the copies'
+/// "before" twins. For the card's memory by part (`host.rs`), without
+/// taking [`card_stats`]' counts from its own line.
+pub(crate) fn card_copy_bytes() -> u64 {
+    live_span_bytes() + CARD_BYTES[1].load(Ordering::Relaxed)
+}
+
 /// [`CARD_STATS`], taken; then the copies in the card's memory, their
 /// bytes and their "before" twins' bytes.
 pub(crate) fn card_stats() -> [u64; 10] {

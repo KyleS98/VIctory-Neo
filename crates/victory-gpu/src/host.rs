@@ -11338,6 +11338,19 @@ impl Meter {
                         line as f64 * 100.0 / budget.max(1) as f64,
                         if weighed < effective { "room" } else { "no room, new textures wait" }
                     );
+                    // Where that use is, by the layer's own counts; what they do not cover
+                    // is the rest. On an 8 GB card the line alone did not say why textures
+                    // waited: 6,957 MB in use of which 1,691 MB texture copies (issue 10).
+                    let [targets_now, copies] =
+                        [crate::resource::target_bytes(), crate::shadow::card_copy_bytes()].map(|b| b >> 20);
+                    let parts = filled + targets_now + copies + blocks;
+                    tracing::info!(
+                        "the card's memory by part: {used} MB in use = {filled} MB texture copies + {targets_now} MB render \
+                         targets and textures the host writes + {copies} MB copies of title memory + {blocks} MB free in \
+                         texture blocks + {} MB the rest (the layer's own buffers, the upscaler, frame generation, the swap \
+                         chain, the driver's)",
+                        used as i64 - parts as i64
+                    );
                 }
                 // What the sweep let go to keep that room (`crate::resource::let_go_idle`).
                 {

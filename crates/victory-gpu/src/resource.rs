@@ -2363,11 +2363,7 @@ pub(crate) fn targets_room_kept() -> u64 {
             .and_then(|v| v.trim().parse::<u64>().ok())
             .unwrap_or(20_000)
     });
-    // Every host texture's bytes less those of the copies the title fills.
-    let targets = HOST_TEXTURES[1]
-        .load(Relaxed)
-        .saturating_sub(KINDS[1].load(Relaxed))
-        .saturating_add(crate::alias_rt::allocated_bytes());
+    let targets = target_bytes();
     // The most the targets have held this run: what the room is sized by
     // (`targets_kept_from_peak`), unless the switch above set it flat.
     static PEAK: AtomicU64 = AtomicU64::new(0);
@@ -2444,6 +2440,18 @@ fn targets_kept_from_peak(most: u64, targets: u64, peak: u64) -> u64 {
     /// Room for targets to grow into while they are still being made.
     const LEAST: u64 = 256 << 20;
     peak.saturating_add(peak / 2).max(LEAST).min(most).saturating_sub(targets)
+}
+
+/// What the render targets hold now: every host texture's bytes less those
+/// of the copies the title fills, with the targets' aliases
+/// (`crate::alias_rt`).
+#[cfg(windows)]
+pub(crate) fn target_bytes() -> u64 {
+    use std::sync::atomic::Ordering::Relaxed;
+    HOST_TEXTURES[1]
+        .load(Relaxed)
+        .saturating_sub(KINDS[1].load(Relaxed))
+        .saturating_add(crate::alias_rt::allocated_bytes())
 }
 
 /// What [`room`] weighs now, in MB, for the log: the card's budget, its
