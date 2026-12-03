@@ -150,8 +150,12 @@ person does not spend the days again:
 | The title's own upscaler set lower (`fsrQuality` 2 -> 4) | internal resolution clearly lower | 406 ms against 400 |
 
 The last two make the point best: **lowering what the card renders changes nothing**, so
-this frame is not limited by pixel work, and the `on the GPU` figure is not pure execution
-time either — it moves with the queue.
+this frame is not limited by pixel work, and the `submitting/settling wall time` figure moves with the queue.
+Older logs label this field `on the GPU`. It uses CPU clocks and covers submission, fence
+waits and waiting for relay landings. The synchronous path includes retirement, and a
+relay landing can include CPU read-back work. For GPU command durations use a diagnostics
+build with `VICTORY_GPU_TIMING=1` on the synchronous submission path. This measures lists
+separately and can change frame pacing.
 
 ## Faults found
 

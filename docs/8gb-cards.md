@@ -156,4 +156,4 @@ Switches go on the command line as `--set NAME=VALUE`: play mode drops
   counts the uploads change 1 holds back.
 - `high residency priority` once at the start: change 2 is on.
 - `Exceeded VRAM budget` from Streamline: should be rare or absent.
-- The fps line: `preparing` (CPU) and `on the GPU`.
+- The fps line: `preparing` and `submitting/settling wall time` are measured on the host.
