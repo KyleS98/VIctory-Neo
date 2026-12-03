@@ -10422,30 +10422,34 @@ pub(crate) fn read_into(src: *const u8, dst: &mut [u8]) -> bool {
 /// zeros for the rest; returns how many bytes were there. Safe while the
 /// runtime remaps title memory (the kernel, or a copy that takes the fault,
 /// reads). What the runtime's record says is mapped is read in one go each,
-/// and by pieces where that fails; memory it has no record of by pieces.
+/// and by pieces where that fails. Without any recorded run, try the whole
+/// span first. With recorded runs, the unread gaps stay zeroed.
 pub(crate) fn read_there(src: *const u8, dst: &mut [u8]) -> usize {
-    dst.fill(0);
     let (start, len) = (src as usize, dst.len());
     let mut got = 0;
-    let mut runs = crate::inplace::shown_runs(start, len);
-    if runs.is_empty() {
-        runs.push((start, len));
-    }
-    for (at, n) in runs {
+    let shown = crate::inplace::shown_runs(start, len);
+    let fallback = [(start, len)];
+    let runs = if shown.is_empty() { &fallback[..] } else { &shown[..] };
+    let mut through = 0;
+    for &(at, n) in runs {
+        let offset = at - start;
+        if through < offset {
+            dst[through..offset].fill(0);
+        }
+        through = through.max(offset + n);
         let piece = &mut dst[at - start..at - start + n];
         if read_into(at as *const u8, piece) {
             got += n;
             continue;
         }
-        // (What failed may have written its first pages.)
-        piece.fill(0);
+        // The smaller attempts cover the failed span. Clear only bytes
+        // whose final attempt failed, even if an earlier attempt wrote them.
         for_pieces(at, n, 64 << 10, |from, n| {
             let piece = &mut dst[from - start..from - start + n];
             if read_into(from as *const u8, piece) {
                 got += n;
                 return;
             }
-            piece.fill(0);
             for_pieces(from, n, 4 << 10, |from, n| {
                 let piece = &mut dst[from - start..from - start + n];
                 if read_into(from as *const u8, piece) {
@@ -10456,6 +10460,7 @@ pub(crate) fn read_there(src: *const u8, dst: &mut [u8]) -> usize {
             });
         });
     }
+    dst[through..].fill(0);
     got
 }
 
