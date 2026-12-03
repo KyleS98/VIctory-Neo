@@ -750,14 +750,20 @@ pub(super) fn chrome(
             )?,
             Kind::Sample => {
                 let stack = (e.stack as usize).checked_sub(1).and_then(|s| stacks.get(s)).map_or(&[][..], |s| &s[..]);
-                let stack: Vec<String> = stack.iter().take_while(|a| **a != 0).map(|a| format!("{a:#x}")).collect();
                 write!(
                     out,
-                    ",\n{{\"ph\":\"i\",\"s\":\"t\",\"pid\":{pid},\"tid\":{tid},\"ts\":{ts:.1},\"cat\":\"sample\",\"name\":\"{}\",\"args\":{{\"at\":\"{:#x}\",\"stack\":\"{}\"}}}}",
+                    ",\n{{\"ph\":\"i\",\"s\":\"t\",\"pid\":{pid},\"tid\":{tid},\"ts\":{ts:.1},\"cat\":\"sample\",\"name\":\"{}\",\"args\":{{\"at\":\"{:#x}\",\"stack\":\"",
                     escaped(&names.of(e.a as usize)),
                     e.a,
-                    stack.join(" ")
                 )?;
+                let mut addresses = stack.iter().take_while(|&&address| address != 0);
+                if let Some(first) = addresses.next() {
+                    write!(out, "{first:#x}")?;
+                }
+                for address in addresses {
+                    write!(out, " {address:#x}")?;
+                }
+                out.write_all(b"\"}}")?;
             }
             Kind::Frame => write!(out, ",\n{{\"ph\":\"i\",\"s\":\"g\",\"pid\":{pid},\"tid\":{tid},\"ts\":{ts:.1},\"name\":\"a frame ends\"}}")?,
             Kind::Wait => {
@@ -913,6 +919,19 @@ mod tests {
                 (1, 2, 3, "outer"),
             ]
         );
+    }
+
+    #[test]
+    fn sample_stack_keeps_hex_addresses_up_to_the_first_zero() {
+        let mut sample = event(Kind::Sample, "sample", 1, (100, 100), 1, 0);
+        sample.stack = 1;
+        let trace = Trace::new(vec![sample], &[]);
+        let mut stack = [0; DEPTH];
+        stack[..4].copy_from_slice(&[0x10, 0xff, 0, 0xabc]);
+        let mut names = Names { known: HashMap::from([(1, "sample".into())]), symbols: None };
+        let mut json = Vec::new();
+        chrome(&trace, &mut names, &[stack], &Threads::default(), &mut json).unwrap();
+        assert!(String::from_utf8(json).unwrap().contains(r#""stack":"0x10 0xff"}}"#));
     }
 
     /// The present's thread waited for the title's, which waited for the
