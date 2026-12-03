@@ -57,11 +57,15 @@ def book(path, freq):
     if not rs:
         return
     us = lambda ticks: ticks * 1e6 / freq
-    frames = [r for r in rs if r[5] == 0]
-    n_frames = max(1, len(frames) - 1)
-    if len(frames) >= 2:
-        span = us(frames[-1][0] - frames[0][0]) / 1000
-        print("frames: %d over %.1f ms (%.1f ms a frame)" % (len(frames), span, span / n_frames))
+    marks = sorted(r[0] for r in rs if r[5] == 0)
+    if marks:
+        # A fault at an end marker belongs to the frame after it.
+        rs = [r for r in rs if r[5] == 0 or r[0] < marks[-1]]
+    # Each marker closes a recorded frame. Elapsed time starts at the first marker.
+    n_frames = max(1, len(marks))
+    if len(marks) >= 2:
+        span = us(marks[-1] - marks[0]) / 1000
+        print("frames: %d over %.1f ms (%.1f ms a frame)" % (len(marks), span, span / (len(marks) - 1)))
     counts = collections.Counter(WHAT.get(r[5], str(r[5])) for r in rs)
     print("records per frame: " + ", ".join("%s %.1f" % (k, v / n_frames) for k, v in counts.most_common()))
 
@@ -98,7 +102,6 @@ def book(path, freq):
         print("  %6d: %6.1f faults, %6.2f ms" % (thread, n / n_frames, ms / n_frames))
 
     # Blocks that fault again and again: in how many frames each faulted.
-    marks = [r[0] for r in frames]
     faulted_in = collections.defaultdict(set)
     for r in locked + unlocked:
         faulted_in[r[1]].add(bisect.bisect_right(marks, r[0]))
@@ -108,7 +111,7 @@ def book(path, freq):
     for k in sorted(hist):
         blocks = [b for b, f in faulted_in.items() if len(f) == k]
         print("  %3d: %6d blocks, %7d faults" % (k, len(blocks), sum(faults_of[b] for b in blocks)))
-    hot = [b for b, f in faulted_in.items() if len(f) >= n_frames * 3 // 4]
+    hot = [b for b, f in faulted_in.items() if len(f) * 4 >= n_frames * 3]
     print("blocks faulting in three frames of four or more: %d, %.1f faults a frame of %.1f" % (
         len(hot), sum(faults_of[b] for b in hot) / n_frames, (len(locked) + len(unlocked)) / n_frames))
 
