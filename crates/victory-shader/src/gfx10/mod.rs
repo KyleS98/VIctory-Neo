@@ -307,12 +307,16 @@ fn instruction(code: &[u8], offset: usize) -> Result<Instruction, ShaderError> {
             _ => return Err(isa(offset, "unknown encoding")),
         }
     };
+    let bytes = code
+        .get(offset..offset + 4 * len)
+        .ok_or(isa(offset, "instruction runs past the end of the code"))?;
+    let words = bytes.as_chunks::<4>().0.iter().copied().map(u32::from_le_bytes).collect();
     let opcode = opcode as u16;
     Ok(Instruction {
         offset,
         encoding,
         opcode,
-        words: (0..len).map(word).collect::<Result<_, _>>()?,
+        words,
         vgpr_base: (0, 0),
         name: name(encoding, opcode),
     })
