@@ -268,8 +268,9 @@ impl Pool {
             state = self.state();
             state.running -= 1;
             state.panicked |= ran.is_err();
-            if state.running == 0 {
-                self.idle.notify_all();
+            // The caller clears `work` before waiting. `turn` allows one waiter.
+            if state.running == 0 && state.work.is_none() {
+                self.idle.notify_one();
             }
         }
     }
