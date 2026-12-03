@@ -79,16 +79,18 @@ or more room, and the game runs without them.
 
    With no page file at all, a PC of 32 GB or less closes the game in the
    world's load.
-2. **Resizable BAR on, on a PC of 16 GB with a card of 12 GB or more.**
+2. **Resizable BAR on, on a PC of 16 GB.**
    AMD calls it Smart Access Memory. It is turned on in the PC's firmware
    (BIOS or UEFI: "Above 4G Decoding" and "Re-Size BAR Support"), and
    NVIDIA Control Panel > System Information then shows "Resizable BAR:
-   Yes". With it, such a PC on the Series S profile keeps up to 3 GB of the
+   Yes". With it, such a PC on the Series S profile keeps part of the
    game's memory in the card's own memory instead of in the PC's memory
    that Windows lets the card share, which is what a 16 GB PC runs out of
-   ([what it needs](#what-it-needs)). The log's line `card memory the CPU
-   maps supported=true` says it is there. Without it nothing breaks: that
-   memory stays where it was.
+   ([what it needs](#what-it-needs)): up to 3 GB with a card of 12 GB or
+   more, and up to 2 GB with a smaller card, whose textures are then held
+   to 80 % of it (from 3 December, with `victory play`). The log's line
+   `card memory the CPU maps supported=true` says it is there. Without it
+   nothing breaks: that memory stays where it was.
 3. **Developer mode, if you want it: fewer freezes on NVIDIA cards.**
    Settings > System > For developers > Developer Mode (Windows 10:
    Settings > Update & Security > For developers). Only with it does
@@ -141,6 +143,13 @@ that changes the shaders** (the notes of such an update say so, as the one
 of 1 December did), and after a new graphics driver. `play ... --preload`
 does the same before starting the game.
 
+**If you ran this line before 3 December, run it once more.** On its own
+(not from `play ... --preload` or F1) it translated the shaders under other
+settings than the game starts with, so the game found none of them and
+translated them all again at its first start. From 3 December it takes the
+game's settings for that, and says so in its first line ("Translating with
+the settings the game starts with").
+
 ### 5. Start the game from a shell
 
 The line is `victory.exe play`, the path of your `game_scarlett_master.exe`,
@@ -190,7 +199,7 @@ generation shows twice that.
 | **A processor with six cores** (Ryzen 5, Core i5) | add `--smooth` to the line for your card | Three threads translate the game's draw calls by themselves on six cores (a quarter of the logical processors). `--set VICTORY_THIN_THREADS=2` is steadier still and a little slower (measured on a stand-in). A real Ryzen 5 7500F went from 16.6 to 19.0 rendered in a heavy part of the city with a set of thread switches and a full preload ([issue 43](https://github.com/KyleS98/VIctory-Neo/issues/43), not measured here) |
 | **RTX 20 or 30, more frames with a mod** | `victory.exe play <exe> --series-s --dlss quality --framegen 4 --fg-type dlss --set VICTORY_MFG_UNLOCKER=1` | someone else's mod for DLSS frame generation on these cards (`get-mfg` first; [details below](#upscaling-and-frame-generation-in-detail)): 22.5 rendered, 92 shown here; FSR 3 at 2x answers faster |
 | **A laptop** | the line for its card | The game plays on the laptop's own graphics card, not on the processor's graphics, by itself. Plug it in. Switching the graphics mode (MUX) to "discrete" in the maker's tool is not needed. On an MSI laptop it asked for the BitLocker recovery key at the next start, so have the key at hand before you switch it ([issue 46](https://github.com/KyleS98/VIctory-Neo/issues/46)) |
-| **16 GB of RAM** | `victory.exe play <exe> --series-s --dlss quality` | Not enough yet: a real 16 GB PC ended after a few minutes of chapter 1 whatever its page file ([what it needs](#what-it-needs)). The best chance: a page file Windows manages (25 GB or more if you set it yourself), nothing else open, and with a card of 12 GB or more, Resizable BAR on: from 2 December such a PC on the Series S profile keeps up to 3 GB of the game's memory out of what it runs out of ([Windows settings](#windows-settings-to-check-once)) |
+| **16 GB of RAM** | `victory.exe play <exe> --series-s --dlss quality` | Not enough yet: with the old defaults a real 16 GB PC ended after a few minutes of chapter 1 whatever its page file ([what it needs](#what-it-needs)). The best chance: Resizable BAR on, a page file Windows manages (25 GB or more if you set it yourself) and nothing else open. With Resizable BAR such a PC on the Series S profile keeps up to 3 GB (a card of 12 GB or more, from 2 December) or 2 GB (an 8 GB card, from 3 December) of the game's memory out of what it runs out of; with those 2 GB set by hand, the owner of a 16 GB PC with an RTX 4060 Ti played 20 to 36 minutes ([Windows settings](#windows-settings-to-check-once), [issue 26](https://github.com/KyleS98/VIctory-Neo/issues/26)) |
 
 **The F1 menu wins over the line.** What you choose in F1 (console profile,
 picture size, DLSS mode, frame generation and its type, frame rate cap) is
@@ -317,7 +326,7 @@ NVIDIA's and AMD's, under their licences, fetched from their own GitHub by
 | Line | What it does |
 |---|---|
 | `victory.exe play <exe>` | Series X profile, 2560x1440, DLSS Quality on an RTX card (the scene 1706x960), no frame generation |
-| `victory.exe play <exe> --series-s --s-1440 --dlss performance` | experimental: the Series S profile with a 2560x1440 picture (38 here, 34 and 68 with frame generation). Only with DLSS Performance: another scene size stops the title at its start |
+| `victory.exe play <exe> --series-s --s-1440 --dlss performance` | experimental: the Series S profile with a 2560x1440 picture (38 here, 34 and 68 with frame generation). Only at DLSS Performance: another scene size stops the title at its start, so since 3 December another mode is run at performance in its place |
 | `victory.exe play <exe> --res 1080to1440 --dlss off` | Series X, a 1920x1080 scene that the game upscales itself to 2560x1440 (26 here on the build of 27 November) |
 | `victory.exe play <exe> --res 4k --dlss performance` | Series X at the console's own 3840x2160, from a 1920x1080 scene. Not measured here |
 | `victory.exe play <exe> --series-s --fps 30` | the title's own frame rate |
@@ -334,7 +343,7 @@ the option is left out.
 |---|---|---|
 | `--series-s` | none | The Series S profile: a 1920x1080 picture from a 1280x720 scene. Faster and softer. Left out, it is the Series X profile: sharper, slower. |
 | `--res` | **`1440`**, `1080to1440`, `4k` | Series X profile only. `1440`: a 2560x1440 picture. `1080to1440`: the same picture from a 1920x1080 scene that the game upscales itself; it counts only with no upscaler on (`--dlss off`, no `--fsr`). `4k`: the console's own 3840x2160 picture. |
-| `--s-1440` | none | With `--series-s`: a 2560x1440 picture in place of 1920x1080. Experimental, and only with `--dlss performance`: another scene size stops the title at its start. |
+| `--s-1440` | none | With `--series-s`: a 2560x1440 picture in place of 1920x1080. Experimental. The title starts only with the upscaler at performance (a 1280x720 scene; another size stops it at its start), so from 3 December another DLSS or `--fsr` mode runs at performance, and without an upscaler the picture stays 1920x1080; the start says so in a `note` line (`--set VICTORY_S_FULL_SCENE=1`: as asked all the same). |
 | `--dlss` | `off`, `dlaa`, **`quality`**, `balanced`, `performance`, `ultraperformance` | NVIDIA DLSS makes the picture from a smaller scene (RTX cards; `get-dlss` fetches its files). The mode is how small the scene is: see the next table. `off`: the game's own upscaling. On a card without DLSS it is off whatever is asked. |
 | `--fsr` | **`auto`**, `off`, `native`, `quality`, `balanced`, `performance`, `ultraperformance` | AMD's FSR makes the picture in DLSS's place (`get-fsr` fetches its files). `auto`: `quality` on a card without DLSS (Radeon, Arc, GTX), nothing on an RTX card. A mode: that size, on any card, and DLSS is left out. `off`: the game's own upscaling. The modes are DLSS's, with `native` for `dlaa`. Every mode was run here on both profiles on 30 November, and `quality` on a Radeon RX 6600 by its owner. |
 | `--framegen` | `2`, `3`, `4`, `5`, `6`; left out: **off** | Frame generation: how many frames are shown for each one rendered. It needs an upscaler (`--dlss` or `--fsr`); without one it is taken and does nothing. AMD FSR 3 shows 2 at most, whatever is asked. |
@@ -465,8 +474,10 @@ Numbers: [docs/parity.md](docs/parity.md); what it does:
 the game's memory lie in the card's own memory, written through the bus, so
 less of the PC's memory that Windows lets the card share is used. It needs
 Resizable BAR ([Windows settings](#windows-settings-to-check-once)). It is on
-by itself on a PC of 16 GB with a card of 12 GB or more on the Series S
-profile (`=0` turns it off there); elsewhere you set it.
+by itself on a PC of 16 GB on the Series S profile: at 3072 with a card of
+12 GB or more, and, from `victory play`, at 2048 with a smaller card, whose
+textures are then held to 80 % of it (`=0` turns it off there); elsewhere
+you set it.
 
 - **Series X, the whole 24 GB card**: shared memory 10.0 against 13.1 GB at
   its peak, the same speed.
@@ -582,7 +593,7 @@ Measured on 30 November and 1 December; how, and what a "stand-in" is, is in
 | **A processor with six cores** | The walk with camera turns at 2560x1440 with frame generation: 27 to 28 frames a second where sixteen cores make 32 to 33, and four times the frames over 50 ms (about 200 in a minute of turns against 55). Steadier with `--smooth`. A real Ryzen 5 7500F with an RTX 5070 Ti (Series S, DLSS Quality): 16.6 in a heavy part of the city with the defaults, 19.0 with a set of thread switches and a full preload | stand-in (this PC's processor held to six cores); the 7500F by its owner ([issue 43](https://github.com/KyleS98/VIctory-Neo/issues/43)) |
 | **32 GB of RAM** | The heaviest settings (Series X at 2560x1440, DLSS Performance, frame generation) at 32 to 33 frames a second, as with 64 GB | stand-in |
 | **A page file large enough** | RAM and page file together have to cover what the game commits, beside everything else that is open: over a start into the cell the PC's commit rose by up to 34 GB on the Series S profile and 45 GB on Series X (2 December, with an 8, a 12 and a 24 GB card; Windows' developer mode on or off made no difference). A PC of 32 GB with a page file of under 10 GB stood still as the world loaded and closed, three runs of three, with 8 to 9.5 GB of RAM free and 0.3 to 1 GB of commit left. "System managed size" on a drive with room ([Windows settings](#windows-settings-to-check-once) has sizes for a page file you set yourself). From 1 December the start says so when it is short (a line starting `memory`, and from 2 December the size of page file that would do on that PC), and asks Windows for the room first: a page file Windows manages grows then and stays grown, so the world's load finds it (`--set VICTORY_PAGEFILE_GROW=0`: not asked). It asks for 46 GB on Series X and 35 on Series S from 2 December, 40 and 32 before, which was up to 5 GB short. A refused commit of the title's memory is asked again for up to 20 s, and said in the log, where it ended the game at once ([issue 42](https://github.com/KyleS98/VIctory-Neo/issues/42), items 43 and 52 of [docs/neo-changes.md](docs/neo-changes.md)) | a 32 GB PC with an RTX 3080, by its owner ([issue 38](https://github.com/KyleS98/VIctory-Neo/issues/38)); this PC |
-| **16 GB of RAM** | Not yet (with a card of 12 GB or more on the Series S profile, a better chance from 2 December: below). A real 16 GB PC with an RTX 4060 Ti ran out of commit after 1 to 3 minutes of chapter 1 with a 24 GB page file; with a fixed 32 GB one commit held, and the runs ended after 2.5 to 3 minutes all the same, at the budget Windows gives the memory a card shares with the PC (half of it: 7.1 GB), which the layer's copies pass. The stand-in here (this PC with most of its memory locked away) ran the opening and the cell at 37 to 38 frames a second and could not show that limit, which follows the memory installed | the owner of the 16 GB PC ([issue 26](https://github.com/KyleS98/VIctory-Neo/issues/26)); stand-in |
+| **16 GB of RAM** | Not yet (on the Series S profile with Resizable BAR, a better chance from 2 and 3 December: below). A real 16 GB PC with an RTX 4060 Ti ran out of commit after 1 to 3 minutes of chapter 1 with a 24 GB page file; with a fixed 32 GB one commit held, and the runs ended after 2.5 to 3 minutes all the same, at the budget Windows gives the memory a card shares with the PC (half of it: 7.1 GB), which the layer's copies pass. The stand-in here (this PC with most of its memory locked away) ran the opening and the cell at 37 to 38 frames a second and could not show that limit, which follows the memory installed | the owner of the 16 GB PC ([issue 26](https://github.com/KyleS98/VIctory-Neo/issues/26)); stand-in |
 | **Memory in use** | 6 to 16 GB once a scene has loaded (up to 40 GB while the world loads and the driver makes its pipelines, and with `--keep-memory`). The title's own part is about 11 GB, as on the console | this PC |
 
 What made that so:
@@ -618,8 +629,18 @@ windows smaller is the open work there; two quick ways were measured on
 keeps up to 3 GB of those windows in the card's own memory on the Series S
 profile: on a stand-in for it the shared memory's peak in the cell was 7.2
 to 8.6 GB against 10.0 to 10.6, three runs each, at the same speed (a 16 GB
-PC allows about 7.5). With an 8 GB card the same cost textures and
-stutter, so it is not done there (`docs/neo-changes.md`, item 52).
+PC allows about 7.5; `docs/neo-changes.md`, item 52). Since 3 December
+`victory play` does the same with a card under 9 GB, with up to 2 GB of
+windows and the textures held to 80 % of the card: the owner of the 16 GB
+PC with an RTX 4060 Ti, setting that by hand, played 35.9, 20.3 and 8.4
+minutes (the last two closed by the owner) where the old defaults ended
+after 2.5 to 3. It costs stutter and textures: on a stand-in for such a
+card here, frames over 50 ms went from 13-17 to 51-55 in the cell, and
+some textures (posters on the cell wall) stayed missing. On such a PC that
+is the better trade; `--set VICTORY_WINDOWS_BAR_MB=0 --set
+VICTORY_TEXTURE_ROOM_PERCENT=94` goes back to the old defaults. What ends
+such a run now is a respawn, which adds 0.6 to 0.9 GB of windows within
+seconds (`docs/neo-changes.md`, item 54).
 
 ## What is not right yet
 

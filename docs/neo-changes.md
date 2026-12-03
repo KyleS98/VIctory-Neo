@@ -1683,3 +1683,132 @@ profiler, and A/B switches that flip while the game runs.
     36.3, this one 36.0, 36.0 and 35.8, the submit thread's time a frame
     overlapping in all three; main alone ran 35.7 to 36.7 that day. The
     slow part is out of line all the same.)
+
+53. **Forty-seven outside changes, read twice and measured** (3 December).
+    avt0m4t48 sent 74 pull requests (#54 to #128) in about five hours. They
+    were reviewed as one batch:
+
+    - **Security first.** A pattern scan over all 74 diffs found no change
+      to a manifest, the lock file or CI, no hidden or bidirectional
+      characters, and no network, process, registry or DLL calls; the one
+      build-script change (#59) only hashes files. Then seven reviewers read
+      every added line, and four more read the 46 that could go in again,
+      asked to find what is wrong (Python models of main's code checked #97
+      over 300,000 inputs, #54 over 1,600 layouts, and #60's ten golden
+      values). Nothing malicious; 46 of 46 correct.
+    - **Merged:** 31 changes to the per-frame paths (1b694143..a95327cb) and
+      16 diagnostics, tooling and start-up changes (a95327cb..1cff63fa),
+      each with the author's commit kept, and review commits: #68 and #101
+      failed clippy as sent, #102 and #103 combined, #54's benchmark example
+      left out, #75's doc comment. The 31 were measured as one stack,
+      interleaved with main in the prison cell at 1440: 36.7, 36.7 and 36.7
+      frames a second against 35.8, 35.7 and 36.5, the submitting thread
+      24.2 to 24.3 ms a frame against 24.8 to 25.7, translation 88.3 to 88.8
+      ms of CPU a frame against 90.7 to 94.0, the picture as main's. Series S
+      on an 8 GB card's budget and the walk with frame generation stayed
+      within main's own spread. #121 is a real fix: under a job's memory cap
+      the start no longer probes for 5 s.
+    - **Held** until an update that needs a new preload anyway: #55, #59,
+      #62, #84, #92, #122 and #123 change the translator's fingerprint, so
+      merging any empties every player's shader cache; #66, #70 and #72
+      change the preload. Every shader in the title translated with them is
+      byte-identical to main's (25,782 entries, and the 1,710 a game start
+      translated at its own settings), and a full preload with them made all
+      88,610 pipelines, none failed.
+    - **Closed** 11 (no gain to measure, or replaced by another); six asked
+      about (#64, #69, #88, #90, #107, #111); #129 to #131 wait for the
+      author's next batch. CONTRIBUTING.md asks for changes bundled by area,
+      each with a measurement or a failing test.
+    - **Why they had no CI:** GitHub holds the workflow runs of a new
+      outside contributor's pull requests until a maintainer approves them,
+      and 59 of the 79 expired unapproved. `title-labels.yml` did not start
+      on them either: GitHub restricts `pull_request_target` on public
+      repositories unless an Actions policy allows it.
+
+    **A check of the launch options on this PC afterwards** (RTX 3090 Ti,
+    64 GB, the prison cell; main with items 54 to 56, which change nothing on
+    such a PC), against the build before the merges where it says "before":
+
+    | Options | Frames a second | Frames over 50 ms |
+    |---|---|---|
+    | Series X 1440, DLSS performance | 36.7 | 0 |
+    | 4K, DLSS performance | 30.6 (before: 30.5) | 117 (119) |
+    | 1440, FSR 3 frame generation, `--smooth` | 33.0 (before: 25.0, see below) | 20 (51) |
+    | Series S, DLSS quality, frame generation, `--smooth` | 36.8 (36.9) | 1 (4) |
+    | Series S, `--s-1440`, DLSS quality | stopped at its start before item 56; 38.5 with it | 3 |
+    | `--fsr quality` | 26.4 (no AMD upscaler file here: the title's own, said at the start) | 102 |
+    | `--dlss off` | 26.4 | 103 |
+    | `--res 1080to1440` | 34.0 | 22 |
+    | `--low-memory` | 35.8 | 0 |
+    | `--keep-memory` | 36.5 | 3 |
+    | `--texture-max 1024` | 36.6 | 0 |
+    | `--fps 30` | 30.0 | 0 |
+    | `VICTORY_MEMORY_SAVER=1` | 35.8 (peak 30.4 GB) | 2 |
+    | `--framegen 2`, type auto | 33.5 (DLSS frame generation not supported here: FSR 3) | 36 |
+    | `VICTORY_INDIRECT_MERGE=1` | 36.4 (0 of 4,244 indirect executions a frame could join) | 2 |
+    | The walk with camera turns, frame generation | 31.7 | 63 |
+
+    No errors in any run, and the pictures as before where a run of the
+    build before the merges stands beside it. The only kinds of warning no
+    earlier run had say what the table says: DLSS frame generation is not
+    supported on this card (`--framegen 2` on auto), and AMD's upscaler file
+    is not here (`--fsr quality`).
+
+    Open, seen once in that check and in older runs of other builds: 20 to
+    25 seconds in which every other frame takes about 500 ms, all of it
+    outside the submitting thread, then back to normal. The build before the
+    merges with FSR 3 frame generation did it here; no run of today's main
+    did. It looks like a wait with a 500 ms timeout in the title's code.
+
+54. **A PC of 16 GB with a card under 9 GB keeps windows in the card's
+    memory** (3 December). `victory play` starts such a PC on the Series S
+    profile with `VICTORY_WINDOWS_BAR_MB=2048` and
+    `VICTORY_TEXTURE_ROOM_PERCENT=80` (`small_pc`; the saved menu and `--set`
+    still win; `--ram-mb` stands in for the PC's memory as `--card-mb` does
+    for the card's). Such a PC ends at the budget Windows gives the memory a
+    card shares with the PC, half of the PC's (about 7.1 GB), which the
+    windows fill (item 52 left 8 GB cards out). The owner of issue 26's PC
+    (Ryzen 7 7700, 15.5 GB, RTX 4060 Ti 8 GB, Resizable BAR, Series S, DLSS
+    Quality, `--smooth`) set those two by hand and played 35.9, 20.3 and 8.4
+    minutes (the last two closed by the owner), the shared memory's peak 6.2
+    to 6.9 GB, where the defaults ended after 2.5 to 3; with 1.5 GB of
+    windows and the textures at 94 %, 15.5 minutes. What ends such a run now
+    is a respawn, which adds 0.6 to 0.9 GB of windows within seconds.
+
+    On a stand-in here (the RTX 3090 Ti held to an 8 GB card's budget,
+    `--card-mb 8100 --ram-mb 15500`, two pairs against main): the shared
+    memory's peak 7.7 and 7.8 GB against 9.9 and 9.9; 38.4 and 38.8 frames a
+    second against 37.0 and 38.0; but 51 and 55 frames over 50 ms against 13
+    and 17, and textures left without room: the posters and photos on the
+    cell wall stayed missing. The stand-in has 64 GB, so it shows only that
+    cost; on a 16 GB PC the alternative was the end of the run.
+    `--set VICTORY_WINDOWS_BAR_MB=0 --set VICTORY_TEXTURE_ROOM_PERCENT=94`
+    goes back.
+
+55. **A preload on its own translates as the game's starts do** (3
+    December). A translation's cache key holds the values of the switches
+    that pick its form (`shader_cache::KEYED`, and `VICTORY_EARLY_DEPTH`).
+    `play` sets three of them by default (`VICTORY_BVH_MISS=1`,
+    `VICTORY_NAN_SCRUB=1`, `VICTORY_EARLY_DEPTH=1`), and a preload started
+    from `play` (F1, `--preload`) inherits them, but `victory preload` run on
+    its own, as the README's step 4 says, did not: it translated every
+    shader and made every pipeline under a key the starts never ask for. A
+    full preload into an empty cache made all 88,610 pipelines, and the
+    start after it found none of its 3,291 shaders there and translated them
+    all again. `preload` and `shaders` now take `play`'s defaults for those
+    switches where the environment doesn't set them, before anything else
+    runs (as `play` sets its own), and say so in their first line. After a
+    full preload with that (88,610 made in 1,315 s, none failed), the start
+    found 3,234 of its shaders in the cache (55 not) and loaded the
+    preload's pipeline library.
+
+56. **`--s-1440` is held to the upscaler's performance share** (3 December).
+    The Series S profile with a 2560x1440 picture starts only with the
+    console's own 1280x720 scene, the upscaler's performance share of the
+    picture (the README said so). `--series-s --s-1440 --dlss quality`
+    stopped at its start, 0x80000003 at +0x2219650, on main and on the build
+    before the merges. Like a Series S scene as large as its picture, it is
+    now held there: DLSS or AMD's upscaler at another mode runs at
+    performance, and without an upscaler the picture stays 1920x1080, with a
+    `note` line at the start; `--set VICTORY_S_FULL_SCENE=1` leaves it as
+    asked. With it the same options started and ran at 38.5 frames a second.
