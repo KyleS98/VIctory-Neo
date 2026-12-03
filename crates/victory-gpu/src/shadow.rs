@@ -4095,23 +4095,36 @@ impl Shadow {
         // The parts no declared range holds yet: their bytes are taken now,
         // just after the range's refresh (a part declared earlier has not
         // been refreshed since, and keeps the bytes taken then).
-        let mut parts = vec![self.inside(address, len)];
+        let mut parts = Vec::with_capacity(if pending.is_empty() { 1 } else { 2 });
+        parts.push(self.inside(address, len));
         for &(a, e) in pending.iter() {
-            let (a, e) = self.inside(a, e - a);
-            let mut rest = Vec::with_capacity(parts.len() + 1);
-            for (from, to) in parts {
-                if e <= from || a >= to {
-                    rest.push((from, to));
-                    continue;
-                }
-                if from < a {
-                    rest.push((from, a));
-                }
-                if e < to {
-                    rest.push((e, to));
-                }
+            if parts.is_empty() {
+                break;
             }
-            parts = rest;
+            let (a, e) = self.inside(a, e - a);
+            // Only the consecutive parts with to > a and from < e can change.
+            // A zero-width declaration strictly inside a part still splits it.
+            let first = parts.partition_point(|&(_, to)| to <= a);
+            let Some(&(from, to)) = parts.get(first) else { continue };
+            if from >= e {
+                continue;
+            }
+            if from < a && e < to {
+                parts[first].1 = a;
+                parts.insert(first + 1, (e, to));
+                continue;
+            }
+            let mut last = first + 1 + parts[first + 1..].partition_point(|&(from, _)| from < e);
+            let mut remove = first;
+            if from < a {
+                parts[first].1 = a;
+                remove += 1;
+            }
+            if e < parts[last - 1].1 {
+                parts[last - 1].0 = e;
+                last -= 1;
+            }
+            parts.drain(remove..last);
         }
         pending.push(range);
         self.has_pending.store(true, Ordering::Release);
