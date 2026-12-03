@@ -69,6 +69,12 @@ fn page_file_for(available: u64, limit: u64, ram: u64, wanted: u64) -> u64 {
     page.div_ceil(4 * GIB).max(1) * 4 * GIB
 }
 
+/// The PC's memory, in bytes (what Windows can use of it), for the settings `victory play`
+/// starts a PC with little of it with.
+pub fn installed_ram() -> Option<u64> {
+    status().map(|s| s.ram)
+}
+
 /// [`warning`] for this PC and the console profile in use, said in the log too. Once, at the
 /// start, before the title has committed anything to speak of.
 pub fn said() -> Option<String> {

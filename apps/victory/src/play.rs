@@ -298,6 +298,11 @@ pub(crate) struct Play {
     /// starts with (under 9,000: an 8 GB card). Found out unless given; 0: not looked for.
     #[arg(long, value_name = "MB")]
     card_mb: Option<u64>,
+    /// The PC's memory in MB, for the settings a PC with little of it starts with together
+    /// with a card under 9 GB on the Series S profile (under 20,000: a PC of 16 GB). Found
+    /// out unless given; 0: not looked for.
+    #[arg(long, value_name = "MB")]
+    ram_mb: Option<u64>,
     /// Add or override a switch, as often as needed: `--set VICTORY_X=1`.
     #[arg(long = "set", value_name = "NAME=VALUE")]
     more: Vec<String>,
@@ -317,6 +322,19 @@ pub(crate) fn explain_preload() {
     println!("What is done is kept: stopped (close this window), the next preload goes on from there.");
     println!("A later update of this build, or a new graphics driver, may need a new preload.");
     println!();
+}
+
+/// For `victory preload` and `victory shaders` run on their own (from a start of `play` its
+/// settings are in the environment already): `play`'s defaults for the switches that are part
+/// of a translation's key ([`victory_hle::key_switches`]), where the environment does not set
+/// them. Without them a preload translated every shader, and made every pipeline, under a key
+/// the game's starts never ask for: on 3 December a full preload into an empty cache made all
+/// 88,610 pipelines, and the start after it found none of its 3,291 shaders there and
+/// translated them again (`VICTORY_BVH_MISS`, `VICTORY_NAN_SCRUB` and `VICTORY_EARLY_DEPTH`
+/// are among `play`'s defaults).
+pub(crate) fn key_defaults() -> Vec<(&'static str, &'static str)> {
+    let keyed: Vec<&str> = victory_hle::key_switches().collect();
+    SETTINGS.iter().copied().filter(|(k, _)| keyed.contains(k) && std::env::var_os(k).is_none()).collect()
 }
 
 /// Runs `victory preload` over the title's folder with this start's settings
@@ -434,6 +452,39 @@ fn card_mb(o: &Play) -> Option<u64> {
     }
 }
 
+/// A PC with less memory than this many MB starts, with a card under [`SMALL_CARD_MB`] on the
+/// Series S profile, with the settings of [`small_pc`]: 16 GB PCs report 15,300 to 16,300.
+const SMALL_PC_MB: u64 = 20_000;
+
+/// The PC's memory in MB: `--ram-mb`, else what Windows says (`None`: not looked for).
+fn ram_mb(o: &Play) -> Option<u64> {
+    match o.ram_mb {
+        Some(0) => None,
+        Some(mb) => Some(mb),
+        #[cfg(windows)]
+        None => victory_hle::commit::installed_ram().map(|bytes| bytes >> 20),
+        #[cfg(not(windows))]
+        None => None,
+    }
+}
+
+/// What a PC of 16 GB with a card under 9 GB starts with on the Series S profile, on top of
+/// [`small_card`] (the saved menu and `--set` still win): up to 2 GB of the windows over title
+/// memory in the card's own memory, written through Resizable BAR (without it nothing changes),
+/// and textures held to 80 % of the card's budget so that those windows have room there.
+///
+/// Such a PC ends at the budget Windows gives the memory a card shares with the PC, half of the
+/// PC's (about 7.1 GB), which the windows fill: with the defaults, a real one (Ryzen 7 7700,
+/// 15.5 GB, RTX 4060 Ti 8 GB, Series S, DLSS Quality, `--smooth`) ended after 2.5 to 3 minutes of
+/// chapter 1 whatever its page file. With these two switches set by hand its owner played 35.9,
+/// 20.3 and 8.4 minutes (the last two closed by the owner) at a median of 13 to 15 frames a
+/// second, the shared memory's peak 6.2 to 6.9 GB; with 1.5 GB of windows and the textures left
+/// at 94 %, 15.5 minutes (KyleS98/VIctory-Neo issue 26, 2 December). What ends such a run now is
+/// a respawn, which adds 0.6 to 0.9 GB of windows within seconds.
+fn small_pc() -> [(&'static str, &'static str); 2] {
+    [("VICTORY_WINDOWS_BAR_MB", "2048"), ("VICTORY_TEXTURE_ROOM_PERCENT", "80")]
+}
+
 /// What a card with little memory of its own starts with (the saved menu and `--set` still
 /// win). With the defaults such a card went over its budget at the first scene change and
 /// stayed there at 2 to 3 frames a second, textures waiting as blurred or black squares
@@ -493,7 +544,23 @@ fn scene<'a>(o: &'a Play, menu: &'a [(String, String)]) -> (bool, &'a str, &'a s
     if replace && dlss == "dlaa" {
         (dlss, s_res) = ("quality", "720");
     }
+    // `--s-1440`: only the upscaler's performance share of the 2560x1440 picture lets the title
+    // start ([`s_1440_guarded`]).
+    if replace && o.s_1440 && dlss != "off" {
+        (dlss, s_res) = ("performance", "540");
+    }
     (series_s, dlss, s_res, full)
+}
+
+/// Whether `--s-1440` (the Series S profile with a 2560x1440 picture) is held to the one scene
+/// the title starts with: the upscaler's performance share of the picture, 1280x720, the
+/// console's own. Another size stops the title at its start, as a Series S scene as large as
+/// its picture does (0x80000003 at +0x2219650: `--series-s --s-1440 --dlss quality`, two of two
+/// starts on 3 December, before and after the day's merges). So DLSS's or AMD's upscaler at
+/// another mode runs at performance instead, and without an upscaler the picture stays
+/// 1920x1080; `--set VICTORY_S_FULL_SCENE=1` leaves it as asked.
+fn s_1440_guarded(o: &Play, series_s: bool) -> bool {
+    series_s && o.s_1440 && !o.more.iter().any(|m| m.replace(' ', "") == "VICTORY_S_FULL_SCENE=1")
 }
 
 /// The settings of a start and whether it is the Series S profile: the
@@ -516,8 +583,10 @@ fn settings(o: &Play, menu: &[(String, String)], streamline: Option<&Path>) -> (
     let fg_type = saved("VICTORY_MENU_FG_TYPE").filter(|t| FG_TYPES.contains(t)).unwrap_or(&o.fg_type);
     // AMD's own upscaler in DLSS's place: asked for (`--fsr`), or with FSR 4 (upstream).
     let fsr4 = fg_type == "fsr4";
-    // (`native` on the Series S profile: quality, see `scene`.)
+    // (`native` on the Series S profile: quality, see `scene`; `--s-1440`: performance.)
+    let s_1440 = s_1440_guarded(o, series_s);
     let fsr_mode = Some(o.fsr.as_str()).filter(|m| !fsr_off(m)).map(|m| match m {
+        _ if s_1440 => "performance",
         "native" if s_full => "quality",
         "native" => "dlaa",
         m => m,
@@ -536,9 +605,6 @@ fn settings(o: &Play, menu: &[(String, String)], streamline: Option<&Path>) -> (
             "1080to1440" => set("VICTORY_RENDER_1080P", "1"),
             _ => {}
         }
-    } else if o.s_1440 {
-        // The Series S preset with a 2560x1440 picture (`native_1440p::prepare`).
-        set("VICTORY_NATIVE_1440P", "1");
     }
     let (mut dlss_on, mut framegen_x) = (false, None);
     if pc_fsr {
@@ -566,6 +632,11 @@ fn settings(o: &Play, menu: &[(String, String)], streamline: Option<&Path>) -> (
             set("VICTORY_TEXTURE_ROOM_PERCENT", if framegen { "80" } else { "86" });
         }
     }
+    // The Series S preset with a 2560x1440 picture (`native_1440p::prepare`): with an upscaler,
+    // held to performance, or as asked all the same ([`s_1440_guarded`]).
+    if series_s && o.s_1440 && (pc_fsr || dlss_on || !s_1440) {
+        set("VICTORY_NATIVE_1440P", "1");
+    }
     // AMD FSR 3 frame generation, made ready as DLSS frame generation is: auto, the layer uses
     // it only where DLSS frame generation does not run; fsr, DLSS frame generation is not asked.
     // The layer checks the files and the card and says at the start what runs and why not.
@@ -592,8 +663,14 @@ fn settings(o: &Play, menu: &[(String, String)], streamline: Option<&Path>) -> (
     if (1..60).contains(&fps) {
         set("VICTORY_FRAME_INTERVAL_MS", &format!("{:.3}", 1000.0 / f64::from(fps)));
     }
-    if card_mb(o).is_some_and(|mb| mb < SMALL_CARD_MB) {
+    let small = card_mb(o).is_some_and(|mb| mb < SMALL_CARD_MB);
+    if small {
         for (k, v) in small_card(series_s, framegen_x.is_some()) {
+            s.insert(k.to_owned(), v.to_owned());
+        }
+    }
+    if small && series_s && ram_mb(o).is_some_and(|mb| mb < SMALL_PC_MB) {
+        for (k, v) in small_pc() {
             s.insert(k.to_owned(), v.to_owned());
         }
     }
@@ -627,13 +704,15 @@ fn settings(o: &Play, menu: &[(String, String)], streamline: Option<&Path>) -> (
     for (k, v) in o.more.iter().filter_map(|m| m.split_once('=')) {
         s.insert(k.trim().to_owned(), v.trim().to_owned());
     }
+    // (`--s-1440` without an upscaler keeps the 1920x1080 picture: [`s_1440_guarded`].)
+    let s_out_1440 = o.s_1440 && (!series_s || s.get("VICTORY_NATIVE_1440P").is_some_and(|v| v == "1"));
     // For the menu: what it shows as the current choices.
     let mut set = |k: &str, v: &str| drop(s.insert(k.to_owned(), v.to_owned()));
     set("VICTORY_MENU_CONSOLE", if series_s { "series-s" } else { "series-x" });
     set("VICTORY_MENU_RES", res);
     set("VICTORY_MENU_S_RES", if dlss_on { s_res } else { "720" });
     // The Series S picture's size, for the menu's labels of the scene sizes.
-    set("VICTORY_MENU_S_OUT", if o.s_1440 { "1440" } else { "1080" });
+    set("VICTORY_MENU_S_OUT", if s_out_1440 { "1440" } else { "1080" });
     set("VICTORY_MENU_DLSS", if dlss_on { dlss } else { "off" });
     let menu_framegen = if pc_fsr && framegen { times } else { framegen_x.unwrap_or(0) };
     set("VICTORY_MENU_FRAMEGEN", &menu_framegen.to_string());
@@ -1180,6 +1259,21 @@ pub(crate) fn prepare(o: &Play) -> Result<Ready> {
              (--set VICTORY_S_FULL_SCENE=1: as asked all the same)"
         );
     }
+    if s_1440_guarded(o, series_s) {
+        let asked = if fsr_off(&o.fsr) { picked.unwrap_or(o.dlss.as_str()) } else { o.fsr.as_str() };
+        if !s.contains_key("VICTORY_NATIVE_1440P") {
+            println!(
+                "note           --s-1440 needs an upscaler (DLSS, or AMD's with --fsr) at performance: without one \
+                 the 1920x1080 picture is used, as another scene size stops the title at its start \
+                 (--set VICTORY_S_FULL_SCENE=1: as asked all the same)"
+            );
+        } else if asked != "performance" {
+            println!(
+                "note           --s-1440 starts the title only with the upscaler at performance (a 1280x720 scene): \
+                 performance is used in place of {asked} (--set VICTORY_S_FULL_SCENE=1: as asked all the same)"
+            );
+        }
+    }
     // Mouse and keyboard (F1, MOUSE AND KEYBOARD; ItsMK1/VIctory-MnK-patches, GPL-3.0): the
     // bindings in `bindings.ini` here, written with the defaults the first time; a
     // VICTORY_MNK_BINDINGS already set (--set) names another file.
@@ -1325,6 +1419,9 @@ fn restart_args(o: &Play, exe: &Path) -> String {
     if let Some(mb) = o.card_mb {
         args.extend(["--card-mb".to_owned(), mb.to_string()]);
     }
+    if let Some(mb) = o.ram_mb {
+        args.extend(["--ram-mb".to_owned(), mb.to_string()]);
+    }
     for more in &o.more {
         args.extend(["--set".to_owned(), quoted(more)]);
     }
@@ -1365,9 +1462,96 @@ mod tests {
             low_memory: false,
             keep_memory: false,
             card_mb: Some(0),
+            ram_mb: Some(0),
             more: Vec::new(),
             preload: false,
         }
+    }
+
+    #[test]
+    fn the_series_s_1440_picture_is_held_to_the_upscalers_performance_share() {
+        let get = |s: &BTreeMap<String, String>, k: &str| s.get(k).cloned();
+        let x = Some(Path::new("x"));
+        let mut o = options();
+        (o.series_s, o.s_1440, o.dlss) = (true, true, "quality".to_owned());
+        // DLSS at quality: performance in its place, and the 1440 picture.
+        let (s, _) = settings(&o, &[], x);
+        assert_eq!(get(&s, "VICTORY_DLSS_MODE").as_deref(), Some("performance"));
+        assert_eq!(get(&s, "VICTORY_NATIVE_1440P").as_deref(), Some("1"));
+        assert_eq!(get(&s, "VICTORY_MENU_S_OUT").as_deref(), Some("1440"));
+        // Asked for at performance: the same.
+        o.dlss = "performance".to_owned();
+        assert_eq!(settings(&o, &[], x).0, s);
+        // AMD's upscaler at quality: performance too.
+        o.fsr = "quality".to_owned();
+        let (s, _) = settings(&o, &[], None);
+        assert_eq!(get(&s, "VICTORY_PC_FSR").as_deref(), Some("1"));
+        assert_eq!(get(&s, "VICTORY_DLSS_MODE").as_deref(), Some("performance"));
+        assert_eq!(get(&s, "VICTORY_NATIVE_1440P").as_deref(), Some("1"));
+        // No upscaler (DLSS off, or no DLSS files and no `--fsr`): the 1920x1080 picture.
+        o.fsr = "auto".to_owned();
+        o.dlss = "off".to_owned();
+        let (s, _) = settings(&o, &[], x);
+        assert_eq!(get(&s, "VICTORY_NATIVE_1440P"), None);
+        assert_eq!(get(&s, "VICTORY_MENU_S_OUT").as_deref(), Some("1080"));
+        o.dlss = "quality".to_owned();
+        assert_eq!(get(&settings(&o, &[], None).0, "VICTORY_NATIVE_1440P"), None);
+        // Asked for all the same: as asked.
+        o.more = vec!["VICTORY_S_FULL_SCENE=1".to_owned()];
+        let (s, _) = settings(&o, &[], x);
+        assert_eq!(get(&s, "VICTORY_DLSS_MODE").as_deref(), Some("quality"));
+        assert_eq!(get(&s, "VICTORY_NATIVE_1440P").as_deref(), Some("1"));
+        // The Series X profile is not touched.
+        (o.more, o.series_s) = (Vec::new(), false);
+        assert_eq!(get(&settings(&o, &[], x).0, "VICTORY_DLSS_MODE").as_deref(), Some("quality"));
+    }
+
+    #[test]
+    fn a_preload_on_its_own_takes_plays_defaults_for_the_translation_key_only() {
+        let set = key_defaults();
+        for name in ["VICTORY_BVH_MISS", "VICTORY_NAN_SCRUB", "VICTORY_EARLY_DEPTH"] {
+            // (Unless the environment the tests run in sets it.)
+            if std::env::var_os(name).is_none() {
+                assert!(set.iter().any(|&(k, v)| k == name && v == "1"), "{name}: {set:?}");
+            }
+        }
+        // Every one is a default of `play` and in the key; switches of the run itself stay unset.
+        let keyed: Vec<&str> = victory_hle::key_switches().collect();
+        for (k, v) in &set {
+            assert!(keyed.contains(k) && SETTINGS.contains(&(k, v)), "{k}");
+        }
+        for name in ["VICTORY_THIN", "VICTORY_PIPELINE_BOOK", "VICTORY_OWN_CPUS"] {
+            assert!(!set.iter().any(|&(k, _)| k == name), "{name}");
+        }
+    }
+
+    #[test]
+    fn a_pc_of_16_gb_with_an_8_gb_card_on_series_s_keeps_windows_in_the_cards_memory() {
+        let get = |s: &BTreeMap<String, String>, k: &str| s.get(k).cloned();
+        let mut o = options();
+        (o.series_s, o.card_mb, o.ram_mb) = (true, Some(8_100), Some(15_500));
+        let (s, _) = settings(&o, &[], None);
+        assert_eq!(get(&s, "VICTORY_WINDOWS_BAR_MB").as_deref(), Some("2048"));
+        assert_eq!(get(&s, "VICTORY_TEXTURE_ROOM_PERCENT").as_deref(), Some("80"));
+        // The small card's other settings stay.
+        assert_eq!(get(&s, "VICTORY_TEXTURE_MAX").as_deref(), Some("1024"));
+        // A PC of 32 GB, a card of 12 GB (the layer's own default covers it), Series X, or the
+        // memory not looked for: the small card's settings only, or none.
+        o.ram_mb = Some(32_000);
+        let (s, _) = settings(&o, &[], None);
+        assert_eq!(get(&s, "VICTORY_WINDOWS_BAR_MB"), None);
+        assert_eq!(get(&s, "VICTORY_TEXTURE_ROOM_PERCENT").as_deref(), Some("94"));
+        (o.ram_mb, o.card_mb) = (Some(15_500), Some(12_000));
+        assert_eq!(get(&settings(&o, &[], None).0, "VICTORY_WINDOWS_BAR_MB"), None);
+        (o.card_mb, o.series_s) = (Some(8_100), false);
+        assert_eq!(get(&settings(&o, &[], None).0, "VICTORY_WINDOWS_BAR_MB"), None);
+        (o.series_s, o.ram_mb) = (true, Some(0));
+        assert_eq!(get(&settings(&o, &[], None).0, "VICTORY_WINDOWS_BAR_MB"), None);
+        // `--set` still wins, and the option is kept over a restart.
+        o.ram_mb = Some(15_500);
+        o.more = vec!["VICTORY_WINDOWS_BAR_MB=0".to_owned()];
+        assert_eq!(get(&settings(&o, &[], None).0, "VICTORY_WINDOWS_BAR_MB").as_deref(), Some("0"));
+        assert!(restart_args(&o, Path::new("x.exe")).contains("--ram-mb 15500"));
     }
 
     #[test]

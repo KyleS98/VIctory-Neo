@@ -83,6 +83,14 @@ const KEYED: [&str; 33] = [
     "VICTORY_DEFRAG",
 ];
 
+/// The switches whose values are part of a translation's key: [`KEYED`], and
+/// `VICTORY_EARLY_DEPTH` (in the key while it is on). A preload run on its own
+/// takes `victory play`'s defaults for these, so that what it translates is what
+/// the game's starts look for.
+pub fn key_switches() -> impl Iterator<Item = &'static str> {
+    KEYED.into_iter().chain(["VICTORY_EARLY_DEPTH"])
+}
+
 /// What identifies a translation beside its container: the translator
 /// (the BLAKE3 of its sources, `build.rs`), the settings it runs with, and
 /// what it was told of the host. Not our executable: a rebuild of anything
