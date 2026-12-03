@@ -679,15 +679,27 @@ fn self_waker(trace: &Trace, thread: u32, w: &Wait) -> Option<(u32, u64)> {
     trace.waker(thread, w)
 }
 
-fn escaped(text: &str) -> String {
-    text.chars()
-        .flat_map(|c| match c {
-            '"' => vec!['\\', '"'],
-            '\\' => vec!['\\', '\\'],
-            c if (c as u32) < 32 => vec![' '],
-            c => vec![c],
-        })
-        .collect()
+fn escaped(text: &str) -> std::borrow::Cow<'_, str> {
+    use std::borrow::Cow;
+
+    let Some(first) = text.bytes().position(|b| matches!(b, 0..=31 | b'"' | b'\\')) else {
+        return Cow::Borrowed(text);
+    };
+    // The match is ASCII, so it is also a UTF-8 character boundary.
+    let (prefix, suffix) = text.split_at(first);
+    let mut out = String::with_capacity(text.len());
+    out.push_str(prefix);
+    for c in suffix.chars() {
+        match c {
+            '"' | '\\' => {
+                out.push('\\');
+                out.push(c);
+            }
+            '\0'..='\u{1f}' => out.push(' '),
+            _ => out.push(c),
+        }
+    }
+    Cow::Owned(out)
 }
 
 /// The Chrome trace.
@@ -832,6 +844,14 @@ mod tests {
 
         let json = String::from_utf8(json).unwrap();
         assert!(json.contains(r#""what":"wait \"copy\" \\ fence""#), "{json}");
+    }
+
+    #[test]
+    fn escaping_borrows_plain_labels_and_keeps_the_trace_format() {
+        use std::borrow::Cow;
+
+        assert!(matches!(escaped("pipeline Δ"), Cow::Borrowed("pipeline Δ")));
+        assert_eq!(escaped("Δ\"\\\0\n\u{7f}"), "Δ\\\"\\\\  \u{7f}");
     }
 
     fn causes(parts: &[Part]) -> Vec<(u32, u64, u64, &str)> {
