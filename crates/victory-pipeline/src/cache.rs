@@ -1,7 +1,9 @@
+use std::collections::HashMap;
 use std::fs::File;
 use std::io::{self, Write};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::{Arc, Condvar, Mutex};
 
 use anyhow::{Context, Result};
 
@@ -27,9 +29,32 @@ impl CacheKey {
 }
 
 /// Content-addressed store under the user's cache directory.
+///
+/// Clones share in-flight conversions. Independently opened handles and other
+/// processes can convert concurrently and publish via the same atomic rename.
 #[derive(Debug, Clone)]
 pub struct Cache {
     root: PathBuf,
+    in_flight: Arc<Mutex<HashMap<CacheKey, Arc<Condvar>>>>,
+}
+
+/// Owns this key until publication finishes, including on error or unwind.
+struct Conversion<'a> {
+    cache: &'a Cache,
+    key: CacheKey,
+}
+
+impl Drop for Conversion<'_> {
+    fn drop(&mut self) {
+        let ready = self
+            .cache
+            .in_flight
+            .lock()
+            .unwrap()
+            .remove(&self.key)
+            .unwrap();
+        ready.notify_all();
+    }
 }
 
 impl Cache {
@@ -38,7 +63,10 @@ impl Cache {
         let root = root.into();
         victory_core::ensure_outside_repo(&root)?;
         std::fs::create_dir_all(&root).with_context(|| format!("creating {}", root.display()))?;
-        Ok(Cache { root })
+        Ok(Cache {
+            root,
+            in_flight: Arc::default(),
+        })
     }
 
     pub fn path_for(&self, key: &CacheKey) -> PathBuf {
@@ -50,8 +78,21 @@ impl Cache {
     pub fn get_or_convert(&self, converter: &dyn Converter, input: &[u8]) -> Result<PathBuf> {
         let key = CacheKey::new(converter, input);
         let path = self.path_for(&key);
+        let _conversion = loop {
+            if path.is_file() {
+                tracing::trace!(converter = converter.id(), key = %key.to_hex(), "cache hit");
+                return Ok(path);
+            }
+            let mut in_flight = self.in_flight.lock().unwrap();
+            if let Some(ready) = in_flight.get(&key).cloned() {
+                drop(ready.wait(in_flight).unwrap());
+            } else {
+                in_flight.insert(key, Arc::new(Condvar::new()));
+                break Conversion { cache: self, key };
+            }
+        };
+        // A previous owner may have published between our first lookup and claim.
         if path.is_file() {
-            tracing::trace!(converter = converter.id(), key = %key.to_hex(), "cache hit");
             return Ok(path);
         }
         let output = converter
@@ -108,6 +149,100 @@ fn create_tempfile_in(dir: &Path, counter: &AtomicU64) -> io::Result<(PathBuf, F
 mod tests {
     use super::*;
     use std::sync::atomic::{AtomicUsize, Ordering};
+
+    use std::sync::{Barrier, mpsc};
+    use std::thread;
+    use std::time::Duration;
+
+    struct TestConverter<F>(F);
+
+    impl<F> Converter for TestConverter<F>
+    where
+        F: Fn(&[u8]) -> Result<Vec<u8>> + Send + Sync,
+    {
+        fn id(&self) -> &'static str {
+            "test.concurrent"
+        }
+        fn version(&self) -> u32 {
+            1
+        }
+        fn convert(&self, input: &[u8]) -> Result<Vec<u8>> {
+            (self.0)(input)
+        }
+    }
+
+    #[test]
+    fn cloned_handles_convert_one_cold_key_once() {
+        let tmp = tempfile::tempdir().unwrap();
+        let cache = Cache::open(tmp.path()).unwrap();
+        let runs = AtomicUsize::new(0);
+        let start = Barrier::new(8);
+        let conv = TestConverter(|input: &[u8]| {
+            runs.fetch_add(1, Ordering::Relaxed);
+            thread::sleep(Duration::from_millis(30));
+            Ok(input.to_ascii_uppercase())
+        });
+
+        thread::scope(|s| {
+            for _ in 0..8 {
+                let cache = cache.clone();
+                let (start, conv) = (&start, &conv);
+                s.spawn(move || {
+                    start.wait();
+                    let path = cache.get_or_convert(conv, b"abc").unwrap();
+                    assert_eq!(std::fs::read(path).unwrap(), b"ABC");
+                });
+            }
+        });
+        assert_eq!(runs.load(Ordering::Relaxed), 1);
+    }
+
+    #[test]
+    fn different_keys_can_convert_concurrently() {
+        let tmp = tempfile::tempdir().unwrap();
+        let cache = Cache::open(tmp.path()).unwrap();
+        let (started, first_key) = mpsc::channel();
+        let (done, other_key) = mpsc::channel();
+        let other_key = Mutex::new(other_key);
+        let conv = TestConverter(|input: &[u8]| {
+            if input == b"a" {
+                started.send(()).unwrap();
+                other_key
+                    .lock()
+                    .unwrap()
+                    .recv_timeout(Duration::from_secs(5))
+                    .unwrap();
+            } else {
+                done.send(()).unwrap();
+            }
+            Ok(input.to_vec())
+        });
+        thread::scope(|s| {
+            s.spawn(|| cache.get_or_convert(&conv, b"a").unwrap());
+            first_key.recv_timeout(Duration::from_secs(5)).unwrap();
+            cache.get_or_convert(&conv, b"b").unwrap();
+        });
+    }
+
+    #[test]
+    fn failed_and_panicking_conversions_release_the_key_for_retry() {
+        let tmp = tempfile::tempdir().unwrap();
+        let cache = Cache::open(tmp.path()).unwrap();
+        let runs = AtomicUsize::new(0);
+        let conv = TestConverter(|input: &[u8]| match runs.fetch_add(1, Ordering::Relaxed) {
+            0 => anyhow::bail!("conversion failed"),
+            1 => panic!("conversion panicked"),
+            _ => Ok(input.to_vec()),
+        });
+
+        assert!(cache.get_or_convert(&conv, b"x").is_err());
+        assert!(cache.in_flight.lock().unwrap().is_empty());
+        assert!(std::panic::catch_unwind(|| cache.get_or_convert(&conv, b"x")).is_err());
+        assert!(cache.in_flight.lock().unwrap().is_empty());
+        let path = cache.get_or_convert(&conv, b"x").unwrap();
+        assert_eq!(std::fs::read(path).unwrap(), b"x");
+        assert!(cache.in_flight.lock().unwrap().is_empty());
+    }
 
     struct Upper {
         version: u32,
