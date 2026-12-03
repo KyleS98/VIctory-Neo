@@ -544,7 +544,23 @@ fn scene<'a>(o: &'a Play, menu: &'a [(String, String)]) -> (bool, &'a str, &'a s
     if replace && dlss == "dlaa" {
         (dlss, s_res) = ("quality", "720");
     }
+    // `--s-1440`: only the upscaler's performance share of the 2560x1440 picture lets the title
+    // start ([`s_1440_guarded`]).
+    if replace && o.s_1440 && dlss != "off" {
+        (dlss, s_res) = ("performance", "540");
+    }
     (series_s, dlss, s_res, full)
+}
+
+/// Whether `--s-1440` (the Series S profile with a 2560x1440 picture) is held to the one scene
+/// the title starts with: the upscaler's performance share of the picture, 1280x720, the
+/// console's own. Another size stops the title at its start, as a Series S scene as large as
+/// its picture does (0x80000003 at +0x2219650: `--series-s --s-1440 --dlss quality`, two of two
+/// starts on 3 December, before and after the day's merges). So DLSS's or AMD's upscaler at
+/// another mode runs at performance instead, and without an upscaler the picture stays
+/// 1920x1080; `--set VICTORY_S_FULL_SCENE=1` leaves it as asked.
+fn s_1440_guarded(o: &Play, series_s: bool) -> bool {
+    series_s && o.s_1440 && !o.more.iter().any(|m| m.replace(' ', "") == "VICTORY_S_FULL_SCENE=1")
 }
 
 /// The settings of a start and whether it is the Series S profile: the
@@ -567,8 +583,10 @@ fn settings(o: &Play, menu: &[(String, String)], streamline: Option<&Path>) -> (
     let fg_type = saved("VICTORY_MENU_FG_TYPE").filter(|t| FG_TYPES.contains(t)).unwrap_or(&o.fg_type);
     // AMD's own upscaler in DLSS's place: asked for (`--fsr`), or with FSR 4 (upstream).
     let fsr4 = fg_type == "fsr4";
-    // (`native` on the Series S profile: quality, see `scene`.)
+    // (`native` on the Series S profile: quality, see `scene`; `--s-1440`: performance.)
+    let s_1440 = s_1440_guarded(o, series_s);
     let fsr_mode = Some(o.fsr.as_str()).filter(|m| !fsr_off(m)).map(|m| match m {
+        _ if s_1440 => "performance",
         "native" if s_full => "quality",
         "native" => "dlaa",
         m => m,
@@ -587,9 +605,6 @@ fn settings(o: &Play, menu: &[(String, String)], streamline: Option<&Path>) -> (
             "1080to1440" => set("VICTORY_RENDER_1080P", "1"),
             _ => {}
         }
-    } else if o.s_1440 {
-        // The Series S preset with a 2560x1440 picture (`native_1440p::prepare`).
-        set("VICTORY_NATIVE_1440P", "1");
     }
     let (mut dlss_on, mut framegen_x) = (false, None);
     if pc_fsr {
@@ -616,6 +631,11 @@ fn settings(o: &Play, menu: &[(String, String)], streamline: Option<&Path>) -> (
             // budget; ready but off, a little less is held back.
             set("VICTORY_TEXTURE_ROOM_PERCENT", if framegen { "80" } else { "86" });
         }
+    }
+    // The Series S preset with a 2560x1440 picture (`native_1440p::prepare`): with an upscaler,
+    // held to performance, or as asked all the same ([`s_1440_guarded`]).
+    if series_s && o.s_1440 && (pc_fsr || dlss_on || !s_1440) {
+        set("VICTORY_NATIVE_1440P", "1");
     }
     // AMD FSR 3 frame generation, made ready as DLSS frame generation is: auto, the layer uses
     // it only where DLSS frame generation does not run; fsr, DLSS frame generation is not asked.
@@ -684,13 +704,15 @@ fn settings(o: &Play, menu: &[(String, String)], streamline: Option<&Path>) -> (
     for (k, v) in o.more.iter().filter_map(|m| m.split_once('=')) {
         s.insert(k.trim().to_owned(), v.trim().to_owned());
     }
+    // (`--s-1440` without an upscaler keeps the 1920x1080 picture: [`s_1440_guarded`].)
+    let s_out_1440 = o.s_1440 && (!series_s || s.get("VICTORY_NATIVE_1440P").is_some_and(|v| v == "1"));
     // For the menu: what it shows as the current choices.
     let mut set = |k: &str, v: &str| drop(s.insert(k.to_owned(), v.to_owned()));
     set("VICTORY_MENU_CONSOLE", if series_s { "series-s" } else { "series-x" });
     set("VICTORY_MENU_RES", res);
     set("VICTORY_MENU_S_RES", if dlss_on { s_res } else { "720" });
     // The Series S picture's size, for the menu's labels of the scene sizes.
-    set("VICTORY_MENU_S_OUT", if o.s_1440 { "1440" } else { "1080" });
+    set("VICTORY_MENU_S_OUT", if s_out_1440 { "1440" } else { "1080" });
     set("VICTORY_MENU_DLSS", if dlss_on { dlss } else { "off" });
     let menu_framegen = if pc_fsr && framegen { times } else { framegen_x.unwrap_or(0) };
     set("VICTORY_MENU_FRAMEGEN", &menu_framegen.to_string());
@@ -1237,6 +1259,21 @@ pub(crate) fn prepare(o: &Play) -> Result<Ready> {
              (--set VICTORY_S_FULL_SCENE=1: as asked all the same)"
         );
     }
+    if s_1440_guarded(o, series_s) {
+        let asked = if fsr_off(&o.fsr) { picked.unwrap_or(o.dlss.as_str()) } else { o.fsr.as_str() };
+        if !s.contains_key("VICTORY_NATIVE_1440P") {
+            println!(
+                "note           --s-1440 needs an upscaler (DLSS, or AMD's with --fsr) at performance: without one \
+                 the 1920x1080 picture is used, as another scene size stops the title at its start \
+                 (--set VICTORY_S_FULL_SCENE=1: as asked all the same)"
+            );
+        } else if asked != "performance" {
+            println!(
+                "note           --s-1440 starts the title only with the upscaler at performance (a 1280x720 scene): \
+                 performance is used in place of {asked} (--set VICTORY_S_FULL_SCENE=1: as asked all the same)"
+            );
+        }
+    }
     // Mouse and keyboard (F1, MOUSE AND KEYBOARD; ItsMK1/VIctory-MnK-patches, GPL-3.0): the
     // bindings in `bindings.ini` here, written with the defaults the first time; a
     // VICTORY_MNK_BINDINGS already set (--set) names another file.
@@ -1429,6 +1466,44 @@ mod tests {
             more: Vec::new(),
             preload: false,
         }
+    }
+
+    #[test]
+    fn the_series_s_1440_picture_is_held_to_the_upscalers_performance_share() {
+        let get = |s: &BTreeMap<String, String>, k: &str| s.get(k).cloned();
+        let x = Some(Path::new("x"));
+        let mut o = options();
+        (o.series_s, o.s_1440, o.dlss) = (true, true, "quality".to_owned());
+        // DLSS at quality: performance in its place, and the 1440 picture.
+        let (s, _) = settings(&o, &[], x);
+        assert_eq!(get(&s, "VICTORY_DLSS_MODE").as_deref(), Some("performance"));
+        assert_eq!(get(&s, "VICTORY_NATIVE_1440P").as_deref(), Some("1"));
+        assert_eq!(get(&s, "VICTORY_MENU_S_OUT").as_deref(), Some("1440"));
+        // Asked for at performance: the same.
+        o.dlss = "performance".to_owned();
+        assert_eq!(settings(&o, &[], x).0, s);
+        // AMD's upscaler at quality: performance too.
+        o.fsr = "quality".to_owned();
+        let (s, _) = settings(&o, &[], None);
+        assert_eq!(get(&s, "VICTORY_PC_FSR").as_deref(), Some("1"));
+        assert_eq!(get(&s, "VICTORY_DLSS_MODE").as_deref(), Some("performance"));
+        assert_eq!(get(&s, "VICTORY_NATIVE_1440P").as_deref(), Some("1"));
+        // No upscaler (DLSS off, or no DLSS files and no `--fsr`): the 1920x1080 picture.
+        o.fsr = "auto".to_owned();
+        o.dlss = "off".to_owned();
+        let (s, _) = settings(&o, &[], x);
+        assert_eq!(get(&s, "VICTORY_NATIVE_1440P"), None);
+        assert_eq!(get(&s, "VICTORY_MENU_S_OUT").as_deref(), Some("1080"));
+        o.dlss = "quality".to_owned();
+        assert_eq!(get(&settings(&o, &[], None).0, "VICTORY_NATIVE_1440P"), None);
+        // Asked for all the same: as asked.
+        o.more = vec!["VICTORY_S_FULL_SCENE=1".to_owned()];
+        let (s, _) = settings(&o, &[], x);
+        assert_eq!(get(&s, "VICTORY_DLSS_MODE").as_deref(), Some("quality"));
+        assert_eq!(get(&s, "VICTORY_NATIVE_1440P").as_deref(), Some("1"));
+        // The Series X profile is not touched.
+        (o.more, o.series_s) = (Vec::new(), false);
+        assert_eq!(get(&settings(&o, &[], x).0, "VICTORY_DLSS_MODE").as_deref(), Some("quality"));
     }
 
     #[test]
