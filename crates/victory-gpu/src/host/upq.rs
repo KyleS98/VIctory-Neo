@@ -95,6 +95,19 @@ fn make_queue(device: &ID3D12Device) -> Option<Queue> {
     }
 }
 
+fn take_free_slot<T>(free: &mut Vec<T>, total: u64, capacity: impl Fn(&T) -> u64) -> Option<T> {
+    let best = free
+        .iter()
+        .map(capacity)
+        .enumerate()
+        .filter(|&(_, size)| size >= total)
+        .min_by_key(|&(_, size)| size);
+    match best {
+        Some((index, _)) => Some(free.swap_remove(index)),
+        None => free.pop(),
+    }
+}
+
 /// None means nothing was submitted; the caller must record its original uploads.
 /// # Safety
 /// The source's first `total` bytes are initialized and immutable until drawing finishes.
@@ -113,7 +126,7 @@ pub(super) unsafe fn send(
     // SAFETY: free slots have completed their drawing fence; caller retains sources.
     let made = unsafe {
         (|| -> windows::core::Result<Slot> {
-            let mut slot = match q.free.pop() {
+            let mut slot = match take_free_slot(&mut q.free, total, |s| s.bounce.as_ref().map_or(0, |b| b.1)) {
                 Some(slot) => slot,
                 None => {
                     let allocator = host.device.CreateCommandAllocator(D3D12_COMMAND_LIST_TYPE_COPY)?;
@@ -201,6 +214,16 @@ pub(super) fn line(frames: f64) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn free_slots_reuse_the_smallest_fit_then_fall_back_to_the_last() {
+        let mut free = vec![64 << 20, 4 << 20, 16 << 20];
+        let capacity = |bytes: &u64| *bytes;
+        assert_eq!(take_free_slot(&mut free, 4 << 20, capacity), Some(4 << 20));
+        assert_eq!(take_free_slot(&mut free, 128 << 20, capacity), Some(16 << 20));
+        assert_eq!(take_free_slot(&mut free, 32 << 20, capacity), Some(64 << 20));
+        assert_eq!(take_free_slot(&mut free, 1, capacity), None);
+    }
 
     #[test]
     fn the_gate_sends_only_what_clears_it() {
