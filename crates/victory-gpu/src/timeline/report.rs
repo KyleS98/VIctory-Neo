@@ -3,6 +3,7 @@
 
 use std::collections::{BTreeMap, BinaryHeap, HashMap};
 use std::fmt::Write as _;
+use std::path::{Path, PathBuf};
 
 use super::record::{COMPUTE, COPY_QUEUE, DEPTH, Data, Event, Kind, frequency};
 
@@ -811,8 +812,18 @@ pub(super) fn chrome(
     writeln!(out, "\n]}}")
 }
 
+fn summary_path(file: &Path) -> PathBuf {
+    let Some(ext) = file.extension().filter(|ext| ext.to_string_lossy().trim_end_matches(' ').eq_ignore_ascii_case("txt")) else {
+        return file.with_extension("txt");
+    };
+    // Windows output paths can differ in case and still name the same file.
+    let mut suffix = ext.to_os_string();
+    suffix.push(".summary.txt");
+    file.with_extension(suffix)
+}
+
 /// Writes both files.
-pub(super) fn write(file: &std::path::Path, data: Data, before: &Threads, after: &Threads, stamps: Vec<(u64, u64)>) {
+pub(super) fn write(file: &Path, data: Data, before: &Threads, after: &Threads, stamps: Vec<(u64, u64)>) {
     let mut names = Names::new();
     let (events, lost) = (data.events.len(), data.lost);
     let trace = Trace::new(data.events, &stamps);
@@ -820,7 +831,7 @@ pub(super) fn write(file: &std::path::Path, data: Data, before: &Threads, after:
     if lost > 0 {
         let _ = writeln!(text, "\n{lost} events were lost: the buffer was full");
     }
-    let beside = file.with_extension("txt");
+    let beside = summary_path(file);
     let written = std::fs::write(&beside, text).and_then(|()| {
         let mut out = std::io::BufWriter::new(std::fs::File::create(file)?);
         chrome(&trace, &mut names, &data.stacks, after, &mut out)?;
@@ -835,6 +846,14 @@ pub(super) fn write(file: &std::path::Path, data: Data, before: &Threads, after:
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_text_trace_keeps_a_separate_summary() {
+        assert_eq!(summary_path(Path::new("trace.json")), Path::new("trace.txt"));
+        assert_eq!(summary_path(Path::new("trace.txt")), Path::new("trace.txt.summary.txt"));
+        assert_eq!(summary_path(Path::new("trace.TXT")), Path::new("trace.TXT.summary.txt"));
+        assert_eq!(summary_path(Path::new("trace.txt ")), Path::new("trace.txt .summary.txt"));
+    }
 
     fn event(kind: Kind, name: &'static str, thread: u32, t: (u64, u64), a: u64, b: u64) -> Event {
         Event {

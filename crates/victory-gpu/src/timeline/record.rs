@@ -3,6 +3,7 @@
 //! can be done anywhere, the handler of write faults included.
 
 use std::cell::Cell;
+use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicPtr, AtomicU32, AtomicUsize, Ordering};
 use std::sync::{Mutex, OnceLock};
 
@@ -449,9 +450,24 @@ fn keep(frames: [usize; DEPTH]) -> u32 {
     at as u32 + 1
 }
 
+fn capture_path(file: &Path, times: &[f64], index: usize) -> PathBuf {
+    if times.len() == 1 {
+        return file.to_owned();
+    }
+    let second = format!("{:.0}", times[index]);
+    let ext = file.extension().map_or_else(|| "json".into(), |ext| ext.to_string_lossy());
+    // Keep the original name for the first capture at each rounded second.
+    let suffix = if times[..index].iter().any(|earlier| format!("{earlier:.0}") == second) {
+        format!("{second}.{}.{ext}", index + 1)
+    } else {
+        format!("{second}.{ext}")
+    };
+    file.with_extension(suffix)
+}
+
 /// What was asked for.
 struct Asked {
-    file: std::path::PathBuf,
+    file: PathBuf,
     /// Seconds after which a recording begins, for each.
     after: Vec<f64>,
     frames: u64,
@@ -559,14 +575,7 @@ pub(crate) fn presented() {
     }
     stage.writing = true;
     let before = stage.before.take().unwrap_or_default();
-    // Several recordings: a file each.
-    let file = match asked.after.len() {
-        1 => asked.file.clone(),
-        _ => {
-            let end = asked.file.extension().map_or("json".into(), |e| e.to_string_lossy().into_owned());
-            asked.file.with_extension(format!("{after:.0}.{end}"))
-        }
-    };
+    let file = capture_path(&asked.file, &asked.after, stage.made);
     drop(stage);
     let write = move || {
         let after = super::report::Threads::now();
@@ -679,7 +688,7 @@ pub(super) fn stood_at(object: u64) -> bool {
 
 #[cfg(test)]
 mod tests {
-    use super::parse;
+    use super::{Path, capture_path, parse};
 
     #[test]
     fn a_timeline_is_asked_for_by_seconds_frames_and_a_file() {
@@ -687,5 +696,16 @@ mod tests {
         assert_eq!(parse("120+130.5,20,D:/a,b.json"), (Some((vec![120.0, 130.5], 20)), "D:/a,b.json"));
         assert_eq!(parse("D:/a,1,2.json"), (None, "D:/a,1,2.json"));
         assert_eq!(parse("D:/a.json"), (None, "D:/a.json"));
+    }
+
+    #[test]
+    fn captures_at_the_same_rounded_second_get_separate_paths() {
+        let file = Path::new("trace.json");
+        let times = [50.1, 32.0, 50.4, 50.1];
+        assert_eq!(capture_path(file, &times, 0), Path::new("trace.50.json"));
+        assert_eq!(capture_path(file, &times, 1), Path::new("trace.32.json"));
+        assert_eq!(capture_path(file, &times, 2), Path::new("trace.50.3.json"));
+        assert_eq!(capture_path(file, &times, 3), Path::new("trace.50.4.json"));
+        assert_eq!(capture_path(file, &[50.1], 0), file);
     }
 }

@@ -2,9 +2,12 @@
 //! one, from the first present after `VICTORY_TIMELINE_AT` seconds (60) on
 //! and for `VICTORY_TIMELINE_FRAMES` frames (3);
 //! `VICTORY_TIMELINE=<from s>[+<from s>..],<frames>,<file>` one for each of
-//! the times (each in a file of its own, the second in its name): a Chrome trace (JSON, for
-//! `chrome://tracing` or Perfetto) and beside it a text summary (`.txt`)
-//! with the chain of work and waits each frame's present came out of.
+//! the times. Each capture gets its own Chrome trace (JSON for `chrome://tracing`
+//! or Perfetto) and a text summary of the work and waits leading to each frame.
+//! Multiple captures use the requested second rounded to a whole number in the
+//! filename. A capture that shares an earlier capture's rounded second adds
+//! its one-based position to the filename. The summary uses `.txt`, or adds
+//! `.summary.txt` if the trace already has a `.txt` extension.
 //!
 //! What is recorded while it runs, by every thread:
 //! - spans of ours ([`span`]): the title's calls, the submitting thread's
