@@ -188,6 +188,14 @@ not in the menu and always count.
   it is the same speed with fewer long frames. `--set
   VICTORY_D3D12_BACKGROUND=1` turns it back on. Details:
   [docs/neo-changes.md](docs/neo-changes.md), item 42.
+  **Windows takes that switch only in developer mode** (Settings > System >
+  For developers). Without it the work stays on, whatever the driver, and
+  the log says so with a warning that starts `the driver keeps its
+  background shader work on`. In the cell that cost one freeze of about half
+  a second a few minutes into the world, and up to a second more at the
+  load (2 December; [docs/neo-changes.md](docs/neo-changes.md), item 51).
+  Developer mode also lets apps from outside the Microsoft Store be
+  installed, so turning it on is your choice.
 - **A line starting `memory`** at the start means Windows has less memory
   to commit (RAM plus page file) than the game takes. The start then asks
   Windows for the room before the game runs: a page file Windows manages
@@ -392,9 +400,10 @@ on any card.
   same at 4K.
 - **With 8 GB texture settings**: a few single frames of 55-118 ms in the
   first minutes.
-- **Left out by itself** on AMD and Intel cards, and where the driver keeps
-  its background shader work on (the log's line
-  `the driver did not take the switch of its background shader work`).
+- **Left out by itself** on AMD and Intel cards. (Until 2 December it was
+  also left out where the driver keeps its background shader work on, which
+  is every PC without Windows' developer mode; measured with that work on,
+  the early pass added no stall.)
 - **Not measured**: a PC with 16 or 32 GB, AMD and Intel cards.
 
 Numbers: [docs/parity.md](docs/parity.md); what it does:
@@ -698,7 +707,8 @@ game. The full list, with the numbers of each, is in
 - **The prison cell's load no longer freezes on NVIDIA cards** (1 December):
   the 1 to 38 s stop was the driver checking a 16 GB file of its shader
   cache under its lock; its background work, which opened that file, is off
-  on NVIDIA cards (item 42).
+  on NVIDIA cards (item 42) where Windows' developer mode is on, the only
+  case in which Windows takes that switch (item 51).
 - **A PC short of memory to commit gets the room asked for at the start**
   (1 December, [issue 42](https://github.com/KyleS98/VIctory-Neo/issues/42)):
   a page file Windows manages grows before the world loads, where the load

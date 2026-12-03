@@ -10,12 +10,21 @@
 //!   executable's name, 16 GiB, read whole when the device is made.
 //!
 //! Under the umbrella a part is for NVIDIA's cards only (the file is
-//! NVIDIA's), and only where the driver's background shader work is off
-//! (`crate::host`: the stalls after early passes in November were that work
-//! opening a second file; a driver that refuses the switch, or
-//! `VICTORY_D3D12_BACKGROUND=1`, leaves the part out). Set by hand, a part
-//! works on any card, and a value set by hand (`0` included) always wins
-//! over the umbrella.
+//! NVIDIA's). Set by hand, a part works on any card, and a value set by hand
+//! (`0` included) always wins over the umbrella.
+//!
+//! Until 2 December the umbrella also wanted the driver's background shader
+//! work off (`crate::host`), for fear of the November stalls when that work
+//! opened a second file after an early pass. But the driver takes the switch
+//! that turns it off only with Windows' developer mode on
+//! (`crate::tdr::developer_mode`), which most players' PCs do not have, so
+//! the umbrella did nothing for them. Measured with that work on
+//! (`VICTORY_D3D12_BACKGROUND=1`), the early pass added no stall: runs
+//! d2_bgE1 (the driver's files in Windows' cache) and d2_cold_bgE1 (taken out
+//! of it first) had the same single freeze of 0.7 s on the card as the runs
+//! with that work on and no early pass (d2_bg1, and d2_cold_devoff with
+//! developer mode really off), and the frame at the world's load was no
+//! longer than main's (1.7 s).
 //!
 //! Not a member: the stream bound after SandBar-developer/VIctory-SandBar
 //! e4142045 (`VICTORY_STREAM_BOUND=1` with `VICTORY_WINDOW_KB=256` and
@@ -38,9 +47,8 @@ const MEMBERS: [(&str, &str, &str); 1] = [(
     "the display driver's shader cache files leave the game's memory a few seconds after the start",
 )];
 
-/// The adapter's PCI vendor and whether the driver's background shader work
-/// is off, from where the host is made ([`start`]).
-static CARD: OnceLock<(Option<u32>, bool)> = OnceLock::new();
+/// The adapter's PCI vendor, from where the host is made ([`start`]).
+static CARD: OnceLock<Option<u32>> = OnceLock::new();
 
 /// The umbrella from its value and the shared experimental switch's: on for
 /// `1` only; any other value of its own wins over the experimental one (as
@@ -63,28 +71,20 @@ fn umbrella() -> bool {
 }
 
 /// Where the host is made, before anything reads a member: the card's
-/// vendor, and whether the driver's background shader work is off (asked
-/// for and taken). A member read before this (none is: the first reader is
-/// the submissions' sweep) takes the card as unknown, which leaves the
-/// umbrella out.
-pub(crate) fn start(vendor: Option<u32>, background_off: bool) {
-    let _ = CARD.set((vendor, background_off));
+/// vendor. A member read before this (none is: the first reader is the
+/// submissions' sweep) takes the card as unknown, which leaves the umbrella
+/// out.
+pub(crate) fn start(vendor: Option<u32>) {
+    let _ = CARD.set(vendor);
 }
 
 /// Why the umbrella leaves its parts out on this card, if it does.
 fn left_out() -> Option<&'static str> {
-    let (vendor, background_off) = CARD.get().copied().unwrap_or((None, false));
-    why_left_out(vendor, background_off)
+    why_left_out(CARD.get().copied().flatten())
 }
 
-fn why_left_out(vendor: Option<u32>, background_off: bool) -> Option<&'static str> {
-    if vendor != Some(NVIDIA) {
-        Some("not an NVIDIA card")
-    } else if !background_off {
-        Some("the driver's background shader work is on")
-    } else {
-        None
-    }
+fn why_left_out(vendor: Option<u32>) -> Option<&'static str> {
+    (vendor != Some(NVIDIA)).then_some("not an NVIDIA card")
 }
 
 /// A member's value: its own if set (always, `0` included); else the
@@ -193,13 +193,12 @@ mod tests {
     }
 
     #[test]
-    fn the_umbrella_is_left_out_off_nvidia_and_with_the_drivers_background_work_on() {
-        assert_eq!(why_left_out(Some(NVIDIA), true), None);
-        assert_eq!(why_left_out(Some(NVIDIA), false), Some("the driver's background shader work is on"));
-        // (AMD, Intel, not known: whatever the background work.)
+    fn the_umbrella_is_left_out_off_nvidia_only() {
+        // On NVIDIA whatever the driver's background work (developer mode).
+        assert_eq!(why_left_out(Some(NVIDIA)), None);
+        // AMD, Intel, not known.
         for vendor in [Some(0x1002), Some(0x8086), None] {
-            assert_eq!(why_left_out(vendor, true), Some("not an NVIDIA card"));
-            assert_eq!(why_left_out(vendor, false), Some("not an NVIDIA card"));
+            assert_eq!(why_left_out(vendor), Some("not an NVIDIA card"));
         }
     }
 
@@ -230,11 +229,9 @@ mod tests {
         assert!(all.ends_with("start it without VICTORY_MEMORY_SAVER"), "{all}");
 
         // A card that does not take it: left out, and why.
-        for why in ["not an NVIDIA card", "the driver's background shader work is on"] {
-            let t = announce_text(true, Some(why), &none).unwrap();
-            assert!(t.contains("nothing on"), "{t}");
-            assert!(t.contains(&format!("VICTORY_CACHE_FILES_EARLY: {why}")), "{t}");
-        }
+        let t = announce_text(true, Some("not an NVIDIA card"), &none).unwrap();
+        assert!(t.contains("nothing on"), "{t}");
+        assert!(t.contains("VICTORY_CACHE_FILES_EARLY: not an NVIDIA card"), "{t}");
 
         // Set by hand to 0: left out and said so.
         let t = announce_text(true, None, &zero).unwrap();

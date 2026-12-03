@@ -1192,9 +1192,18 @@ fn create() -> anyhow::Result<Host> {
         // frame for ten seconds (nine stall dumps of 1 December, all on a
         // background thread at one instruction of `NvMemMapStoragex.dll`).
         // With the work off that file is never opened.
+        //
+        // Windows takes that switch only in developer mode (Microsoft's
+        // documentation of `D3D12_BACKGROUND_PROCESSING_MODE`): without it the
+        // call fails with 0x887a002d whatever the driver. That was issue 44's
+        // and issue 50's refusal on driver 621.24, not the driver: the test
+        // PC's 616.92 refused it the same way with developer mode switched
+        // off for one run (d2_cold_devoff, 2 December). With the work on, the
+        // cell's runs of 2 December had one freeze of 0.5 to 0.7 s on the
+        // card a few minutes in (four runs of four, warm and cold; none in
+        // the runs with it off), and the frame at the world's load took 1.7
+        // to 4.0 s against 1.8 to 2.4.
         let vendor = crate::indirect::vendor(&device);
-        // (Whether that work is off now: asked for and taken by the driver.)
-        let mut quiet_driver = false;
         if background_off(std::env::var("VICTORY_D3D12_BACKGROUND").ok().as_deref(), vendor)
             && let Ok(device6) = device.cast::<ID3D12Device6>()
         {
@@ -1204,7 +1213,6 @@ fn create() -> anyhow::Result<Host> {
                 None,
                 None,
             );
-            quiet_driver = set.is_ok();
             match set {
                 Ok(()) => tracing::info!(
                     ok = true,
@@ -1212,20 +1220,32 @@ fn create() -> anyhow::Result<Host> {
                      shader cache file of the driver's under the driver's lock, which held the world's load up for half a \
                      minute; VICTORY_D3D12_BACKGROUND=1: on)"
                 ),
-                // Driver 621.24 refuses it (issue 44); 616.92 takes it.
-                Err(e) => tracing::info!(
-                    ok = false,
-                    error = format_args!("{:#010x}", e.code().0),
-                    "the driver did not take the switch of its background shader work: it stays on. If the world's load \
-                     stands still for half a minute, that work reading the driver's shader cache is the likely cause"
-                ),
+                Err(e) => {
+                    let error = format_args!("{:#010x}", e.code().0);
+                    if crate::tdr::developer_mode() {
+                        tracing::info!(
+                            ok = false,
+                            %error,
+                            "the driver did not take the switch of its background shader work: it stays on. If the \
+                             world's load stands still for half a minute, that work reading the driver's shader cache is \
+                             the likely cause"
+                        );
+                    } else {
+                        tracing::warn!(
+                            ok = false,
+                            %error,
+                            "{}",
+                            background_on_text()
+                        );
+                    }
+                }
             }
         }
         // `VICTORY_MEMORY_SAVER` (`crate::saver`): under the umbrella its
-        // parts are for NVIDIA's cards with that background work off, and
-        // none of them is read before this (the first reader is the
-        // submissions' sweep, `crate::residency::refresh`).
-        crate::saver::start(vendor, quiet_driver);
+        // parts are for NVIDIA's cards, and none of them is read before this
+        // (the first reader is the submissions' sweep,
+        // `crate::residency::refresh`).
+        crate::saver::start(vendor);
         crate::saver::announce();
         // the widest wave the GPU runs: 32 (NVIDIA) gets console wave64 compute programs whose
         // cross-lane code stays in 32-lane halves translated for waves of 32
@@ -1358,8 +1378,26 @@ fn background_off(spec: Option<&str>, vendor: Option<u32>) -> bool {
     }
 }
 
+/// What the log says when the switch of the driver's background shader work
+/// was refused on a PC without Windows' developer mode (see where the device
+/// is made).
+fn background_on_text() -> &'static str {
+    "the driver keeps its background shader work on: Windows lets a program switch it off only in developer mode, \
+     which is off on this PC. With it on, the driver makes shaders again while you play: on the test PC one freeze \
+     of about half a second a few minutes into the world, and up to a second more at the world's load. Developer \
+     mode (Settings > System > For developers) lets Neo switch it off; it also lets apps from outside the Microsoft \
+     Store be installed, so it is your choice"
+}
+
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn the_background_line_names_developer_mode_and_where_it_is() {
+        let t = super::background_on_text();
+        assert!(t.contains("developer mode") && t.contains("Settings > System > For developers"), "{t}");
+        assert!(t.contains("your choice"), "{t}");
+    }
+
     /// Off on NVIDIA unless asked for; on elsewhere unless switched off.
     #[test]
     fn background_work_is_off_on_nvidia_unless_asked_for() {

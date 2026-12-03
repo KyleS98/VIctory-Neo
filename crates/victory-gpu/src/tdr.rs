@@ -53,9 +53,32 @@ impl Tdr {
     }
 }
 
+/// Where Windows keeps whether its developer mode is on.
+const DEVELOPER_KEY: &str = r"SOFTWARE\Microsoft\Windows\CurrentVersion\AppModelUnlock";
+
+/// Whether Windows' developer mode is on (Settings > System > For
+/// developers): `AllowDevelopmentWithoutDevLicense` is 1. The driver takes
+/// the switch that turns its background shader work off only then
+/// (`ID3D12Device6::SetBackgroundProcessingMode` with
+/// `D3D12_BACKGROUND_PROCESSING_MODE_DISABLE_BACKGROUND_WORK`, by Microsoft's
+/// documentation; see `crate::host`).
+pub(crate) fn developer_mode() -> bool {
+    developer_mode_from(dword_at(DEVELOPER_KEY, "AllowDevelopmentWithoutDevLicense"))
+}
+
+fn developer_mode_from(value: Option<u32>) -> bool {
+    value == Some(1)
+}
+
 /// A DWORD value under [`KEY`]; `None` when it is missing or not a DWORD.
 fn dword(name: &str) -> Option<u32> {
-    let key = wide(KEY);
+    dword_at(KEY, name)
+}
+
+/// A DWORD value under `key` in `HKEY_LOCAL_MACHINE`; `None` when it is
+/// missing or not a DWORD.
+fn dword_at(key: &str, name: &str) -> Option<u32> {
+    let key = wide(key);
     let name = wide(name);
     let mut value = 0u32;
     let mut size = size_of::<u32>() as u32;
@@ -135,6 +158,16 @@ mod tests {
     #[test]
     fn a_missing_value_reads_as_the_default() {
         assert_eq!(dword("VictoryTestNoSuchValue"), None);
+    }
+
+    #[test]
+    fn developer_mode_is_on_only_for_one() {
+        assert!(developer_mode_from(Some(1)));
+        for v in [None, Some(0), Some(2)] {
+            assert!(!developer_mode_from(v), "{v:?}");
+        }
+        // The real key reads without a failure, whatever it holds.
+        let _ = developer_mode();
     }
 
     #[test]

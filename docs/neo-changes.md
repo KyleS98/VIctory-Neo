@@ -1360,7 +1360,7 @@ profiler, and A/B switches that flip while the game runs.
       where it read 633, and the two left are the `VICTORY_LEAVE_OUT` ones.
     - **A driver that refuses to switch its background shader work off
       says so**, with its error code (driver 621.24 did, in issue 44;
-      616.92 here takes it).
+      616.92 here takes it). It was developer mode, not the driver: item 51.
     **Tested** in the cell against `main` (c97b1d86), one run each, the
     1440p line: 33.3 to 33.9 frames a second against 33.1 to 34.0, the new
     lines in the log, no others changed.
@@ -1558,3 +1558,50 @@ profiler, and A/B switches that flip while the game runs.
     again; the bound stays idle on the 4 MiB grid, where it can only add a
     second window. Tests: the umbrella's rule and line, the cards it is left
     out on, the early schedule, the next pass, the limited PC.
+
+51. **The driver's background work is switched off only in Windows'
+    developer mode, and the log says so** (2 December). Item 42 turns the
+    driver's background shader work off on NVIDIA cards
+    (`SetBackgroundProcessingMode` with `DISABLE_BACKGROUND_WORK`), and
+    item 50's memory saver was left out wherever that switch was refused.
+    Issues 44 and 50 had it refused on driver 621.24 (`0x887a002d`), and
+    item 45 put that down to the driver. It is developer mode: Microsoft's
+    documentation of `D3D12_BACKGROUND_PROCESSING_MODE` gives that mode
+    only in developer mode; the test PC has it on, and with it switched off
+    for one run (d2_cold_devoff, then on again) its driver 616.92 refused
+    the switch with the same `0x887a002d`. So most players never had the
+    work off. What it costs with the work on, the cell at 1440, bin\lm2
+    (main's code): one freeze of 0.5 to 0.7 s a few minutes into the world,
+    nearly all of it waiting for the card (four runs of four: 734 and 730
+    ms with the driver's files in Windows' cache, 492 and 717 ms with them
+    taken out first; none in the runs with the work off, whose longest
+    frames were 46 to 53 ms), the frame at the world's load 1.7 to 4.0 s
+    against 1.8 to 2.4, frame rate the same (36.1-36.7). No half-minute
+    stop came in these runs. **Changes:** where the switch is refused and
+    developer mode is off, the log warns: `the driver keeps its background
+    shader work on: Windows lets a program switch it off only in developer
+    mode, which is off on this PC ...`, with where to turn it on and that it
+    is the player's choice (`crate::tdr::developer_mode` reads
+    `AllowDevelopmentWithoutDevLicense`). With developer mode on and the
+    switch still refused, the line is as before. **The memory saver's
+    umbrella is for NVIDIA cards whatever that work**: with the work on,
+    the early pass added no stall (d2_bgE1 warm: 36.1 frames a second, the
+    same 730 ms freeze; d2_cold_bgE1 cold: 36.6, 717 ms, the load's frame
+    1.7 s, peak working set 33.6 GB against 41.0 and lowest free memory
+    10.5 GB against 3.4 in the cold run of main, d2_cold_off1).
+    **Measured beside it, not changed: windows of title memory in card
+    memory the CPU maps** (`VICTORY_WINDOWS_BAR_MB=3072`, off by default;
+    Mandy's launcher sets it on PCs under 48 GB). The windows are what fills
+    the memory a 16 GB PC's card may share (half the RAM, about 7.5 GB:
+    issue 50 ended at 7,456 of 7,475 MB, 5,730 MB of it windows). Series X
+    1440 on the 24 GB card: shared memory at most 10.0 GB against 13.1, the
+    lowest free memory 6.3 GB against 3.2, 36.8 frames a second against
+    36.5, no frame over 50 ms. On a stand-in for issue 50's PC (Series S,
+    `--card-mb 8100`, `VICTORY_VRAM_BUDGET_MB=7127`), two runs each: shared
+    7.5-7.8 GB against 9.9-10.8, 37.5 and 39.0 frames a second against 38.4
+    and 38.2, but 51 and 72 frames over 50 ms in the window against 4 and 2,
+    the textures with about 1 GB less of the card (2,185 MB of copies
+    against 3,177; new textures wait). The process's private memory is the
+    same either way, and so is Windows' commit (44.3 GB against 44.7 GB more
+    than before the start, at 1440): Windows charges commit for card memory
+    too, so it does not help a PC short of commit (issues 47, 49, 53).

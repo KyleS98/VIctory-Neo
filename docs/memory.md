@@ -384,7 +384,9 @@ then the load has filled the memory and the file is no longer in Windows'
 cache, so the check reads all of it (16 GB here) from the disk at about
 0.45 GB a second, and the 16 GB it brings in run the PC short as well. The
 background work is now off on NVIDIA cards and that file is never opened:
-[docs/neo-changes.md](neo-changes.md), item 42.
+[docs/neo-changes.md](neo-changes.md), item 42. Windows takes that switch
+only in developer mode; without it the work stays on and the log warns
+(item 51).
 
 Not done: keeping the title from ending itself after a long frame. It is the
 title's own check, on its render thread after the present returns.
@@ -414,9 +416,9 @@ The two files are `33cba9ddd953f4b6.nvph` (victory.exe, 16 GiB) and
 `33cba9dd3cffeec2.nvph` (leonida.exe, 512 MiB). After the file's pages are
 taken out they stay out: 0 MB in the three minutes of a walk (bg_b.watch).
 
-`--set VICTORY_MEMORY_SAVER=1` (experimental, off; NVIDIA cards whose
-driver took the switch that turns its background shader work off) takes that
-file out of the process early ([docs/neo-changes.md](neo-changes.md), item
+`--set VICTORY_MEMORY_SAVER=1` (experimental, off; NVIDIA cards, since
+2 December whether the driver's background shader work is off or not:
+item 51) takes that file out of the process early ([docs/neo-changes.md](neo-changes.md), item
 50). It has one part, `VICTORY_CACHE_FILES_EARLY=1`, which also works by
 itself on any card: the pass over the driver's files comes 5 s after the
 first sweep once no pipeline was made for 5 s (18 to 22 s after the start in
