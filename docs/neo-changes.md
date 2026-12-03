@@ -1605,3 +1605,66 @@ profiler, and A/B switches that flip while the game runs.
     same either way, and so is Windows' commit (44.3 GB against 44.7 GB more
     than before the start, at 1440): Windows charges commit for card memory
     too, so it does not help a PC short of commit (issues 47, 49, 53).
+    (That was Series X. On Series S the commit was 1.6 to 3.4 GB lower with
+    it: item 52.)
+
+52. **The commit asked for at the start covers what was measured, and a
+    16 GB PC with a 12 GB card keeps windows in the card's memory** (2
+    December). Measured first, on the RTX 3090 Ti in the prologue's cell:
+    the rise of Windows' committed bytes from before the start to the most,
+    in GiB, which is what the start compares with what is left.
+
+    | Profile and card | Runs | Rise |
+    |---|---|---|
+    | Series X 1440, developer mode on | w_x_main2, dm_on | 43.6, 44.1 |
+    | Series X 1440, developer mode off | x_devoff_c1 | 43.2 |
+    | Series X 4K, developer mode off | x_devoff_4k1 | 44.7 |
+    | Series X 1440 with `VICTORY_MEMORY_SAVER=1`, developer mode off | dm_off_saver | 45.8 |
+    | Series S, an 8 GB card's budget | w_s8_main1, 2 | 29.8, 28.9 |
+    | Series S, a 12 GB card's budget | s12_main1, 2, 3 | 31.6, 32.9, 32.8 |
+    | Series S, the whole 24 GB card | s24_main1 | 33.6 |
+
+    The start asked for 40 GiB on Series X and 32 on Series S (item 43), so
+    a PC that had just that left could still run out by up to 5 GiB later in
+    the load: issues 47 and 49 (32 GB, a Radeon RX 9070 XT) ended out of
+    commit after 13 to 24 minutes. **It asks for 46 and 35 now**
+    (`crate::commit`), with a page file Windows manages grown to that before
+    the title runs. Where it cannot grow (a fixed size), the warning names
+    the size that would do on that PC: the page file there and what is
+    short, rounded up to 4 GiB (issue 38's PC: 20,480 MB), where it said
+    32,768 MB for every PC; the line said when the commit runs out all the
+    same repeats that size (40,960 MB when the start had room).
+
+    **Windows of title memory in card memory the CPU maps, by itself on a
+    PC of 16 GB with a card of 12 GB or more on the Series S profile**
+    (`VICTORY_WINDOWS_BAR_MB` unset: 3,072 MB where the budget of the PC's
+    memory shared with the card is under 10,240 MB and the card's own budget
+    is 10,752 MB or more; `crate::shadow::default_windows_bar_mb`). Item 51
+    measured it on Series X and on an 8 GB card's budget; issue 48's PC
+    (16 GB, an RTX 3060) is a 12 GB card, so it was measured with one's
+    budget too (`--card-mb 12000`, `VICTORY_VRAM_BUDGET_MB=11229`, Series S
+    1440, the build of main e48222a2, alternating):
+
+    | | With it (s12_bar1-3) | Without (s12_main1-3) |
+    |---|---|---|
+    | Shared memory at its peak | 7,157, 8,552, 7,363 MB | 10,033, 10,635, 10,434 MB |
+    | Shared memory once the world had loaded | 5.7 to 6.5 GB | 8.3 GB |
+    | Frames a second (median) | 41.0, 39.9, 40.3 | 39.8, 38.3, 39.5 |
+    | Frames over 50 ms in the window | 3, 31, 2 | 4, 1, 3 |
+    | Commit's rise | 29.5, 31.3, 29.6 GiB | 31.6, 32.9, 32.8 GiB |
+
+    The second run put fewer windows in the card (they go there only while
+    a fifth of the card's budget is free, so how many do depends on when
+    textures came in), and its long frames came two minutes into the world.
+    A 16 GB PC allows about 7.5 GB (issue 50: 7,475 MB); the stand-in has no
+    such limit, and issue 50's PC got past the cell, where the stand-in for
+    it (item 51) shows about 10 GB, so the figures say how much room is won,
+    not where a real PC stops. On Series X the peak stayed over that with it (10.0 GB),
+    and with an 8 GB card's budget it cost textures and stutter (item 51),
+    so neither gets it by itself. Without Resizable BAR the card has no such
+    memory (`GPUUploadHeapSupported`, said at the start as `card memory the
+    CPU maps supported=`), and the windows stay where they were.
+    `VICTORY_SHARED_BUDGET_MB=<n>` is a test aid: the shared budget taken as
+    that, for this choice only. The README's quick start now has the
+    Windows settings this depends on (page file, Resizable BAR, developer
+    mode).

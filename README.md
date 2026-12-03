@@ -40,7 +40,8 @@ for your PC.
 
 - Windows 10 or 11, and an SSD with room: the display driver's shader
   cache for the title grows with every update (65 GB here after many), and
-  the page file may need 20 GB more to grow into.
+  the page file may need 10 to 36 GB to grow into
+  ([below](#windows-settings-to-check-once)).
 - A Direct3D 12 card with mesh shaders and shader model 6.6. NVIDIA RTX is
   what is measured here; AMD Radeon runs, with less attention.
 - 32 GB of RAM or more (16 GB is [not enough yet](#what-it-needs)), and a
@@ -50,6 +51,56 @@ for your PC.
 - **Your own dump** of the title's Xbox Series build v1.0.2.1: the folder
   with `game_scarlett_master.exe` in it. Nothing is written into that folder
   (only a `Saves` folder beside it, when you use F1's EXPORT SAVE).
+
+#### Windows settings to check, once
+
+These are settings of Windows and of the PC, not of Neo. The first decides
+whether the game can load the world at all; the others mean fewer freezes
+or more room, and the game runs without them.
+
+1. **The page file: "System managed size", on a drive with room.**
+   Settings > System > About > Advanced system settings; under
+   Performance, Settings > Advanced > Virtual memory: Change. Windows gives
+   programs memory out of RAM plus page file (commit), and over a start
+   into chapter 1 the PC's commit rose here by up to 45 GB on the Series X
+   profile and 34 GB on Series S, beside what else is open. Neo asks
+   Windows for that room at the start (46 and 35 GB), and a page file that
+   Windows manages grows into it then and stays grown until Windows
+   restarts. A page file of a fixed size cannot grow: then the start says
+   so in a line starting `memory`, with the size to set on that PC. If you
+   set a size yourself (Custom size), at least this, with about 6 GB in use
+   by Windows and the rest:
+
+   | RAM | Series X | Series S |
+   |---|---|---|
+   | 64 GB | none needed | none needed |
+   | 32 GB | 20 GB | 10 GB |
+   | 16 GB | 36 GB | 25 GB |
+
+   With no page file at all, a PC of 32 GB or less closes the game in the
+   world's load.
+2. **Resizable BAR on, on a PC of 16 GB with a card of 12 GB or more.**
+   AMD calls it Smart Access Memory. It is turned on in the PC's firmware
+   (BIOS or UEFI: "Above 4G Decoding" and "Re-Size BAR Support"), and
+   NVIDIA Control Panel > System Information then shows "Resizable BAR:
+   Yes". With it, such a PC on the Series S profile keeps up to 3 GB of the
+   game's memory in the card's own memory instead of in the PC's memory
+   that Windows lets the card share, which is what a 16 GB PC runs out of
+   ([what it needs](#what-it-needs)). The log's line `card memory the CPU
+   maps supported=true` says it is there. Without it nothing breaks: that
+   memory stays where it was.
+3. **Developer mode, if you want it: fewer freezes on NVIDIA cards.**
+   Settings > System > For developers > Developer Mode (Windows 10:
+   Settings > Update & Security > For developers). Only with it does
+   Windows let Neo switch off the display driver's background shader work,
+   which here cost one freeze of about half a second a few minutes into the
+   world and up to a second more at its load. It also lets apps from
+   outside the Microsoft Store be installed, so it is your choice; the log
+   says which it is ([below](#what-to-expect-at-the-first-starts)).
+4. **A current graphics driver**, and the shaders made again after each new
+   one ([step 4](#4-make-the-shaders-ahead-once)).
+5. **Nothing else open that you do not need** on a PC of 32 GB or less:
+   browsers and launchers hold memory too.
 
 ### 2. Build it
 
@@ -139,7 +190,7 @@ generation shows twice that.
 | **A processor with six cores** (Ryzen 5, Core i5) | add `--smooth` to the line for your card | Three threads translate the game's draw calls by themselves on six cores (a quarter of the logical processors). `--set VICTORY_THIN_THREADS=2` is steadier still and a little slower (measured on a stand-in). A real Ryzen 5 7500F went from 16.6 to 19.0 rendered in a heavy part of the city with a set of thread switches and a full preload ([issue 43](https://github.com/KyleS98/VIctory-Neo/issues/43), not measured here) |
 | **RTX 20 or 30, more frames with a mod** | `victory.exe play <exe> --series-s --dlss quality --framegen 4 --fg-type dlss --set VICTORY_MFG_UNLOCKER=1` | someone else's mod for DLSS frame generation on these cards (`get-mfg` first; [details below](#upscaling-and-frame-generation-in-detail)): 22.5 rendered, 92 shown here; FSR 3 at 2x answers faster |
 | **A laptop** | the line for its card | The game plays on the laptop's own graphics card, not on the processor's graphics, by itself. Plug it in. Switching the graphics mode (MUX) to "discrete" in the maker's tool is not needed. On an MSI laptop it asked for the BitLocker recovery key at the next start, so have the key at hand before you switch it ([issue 46](https://github.com/KyleS98/VIctory-Neo/issues/46)) |
-| **16 GB of RAM** | `victory.exe play <exe> --series-s --dlss quality` | Not enough yet: a real 16 GB PC ended after a few minutes of chapter 1 whatever its page file ([what it needs](#what-it-needs)). A page file Windows manages, and nothing else open, is the best chance |
+| **16 GB of RAM** | `victory.exe play <exe> --series-s --dlss quality` | Not enough yet: a real 16 GB PC ended after a few minutes of chapter 1 whatever its page file ([what it needs](#what-it-needs)). The best chance: a page file Windows manages (25 GB or more if you set it yourself), nothing else open, and with a card of 12 GB or more, Resizable BAR on: from 2 December such a PC on the Series S profile keeps up to 3 GB of the game's memory out of what it runs out of ([Windows settings](#windows-settings-to-check-once)) |
 
 **The F1 menu wins over the line.** What you choose in F1 (console profile,
 picture size, DLSS mode, frame generation and its type, frame rate cap) is
@@ -202,7 +253,8 @@ not in the menu and always count.
   grows and stays grown, and the line says so. If it cannot (a page file of
   a fixed size, or turned off), the world's load will run into it and the
   game will close: set the page file to "System managed size" on a drive
-  with 40 GB free ([what it needs](#what-it-needs), item 43 of
+  with room, or to the size the line names for your PC
+  ([Windows settings](#windows-settings-to-check-once), item 43 of
   [docs/neo-changes.md](docs/neo-changes.md)).
 - **The first start asks once whether to download NVIDIA's DLSS files**
   (RTX cards), if `get-dlss` was not run. Either way works.
@@ -409,6 +461,19 @@ on any card.
 Numbers: [docs/parity.md](docs/parity.md); what it does:
 [docs/memory.md](docs/memory.md).
 
+`--set VICTORY_WINDOWS_BAR_MB=3072`: up to 3 GB of the layer's windows over
+the game's memory lie in the card's own memory, written through the bus, so
+less of the PC's memory that Windows lets the card share is used. It needs
+Resizable BAR ([Windows settings](#windows-settings-to-check-once)). It is on
+by itself on a PC of 16 GB with a card of 12 GB or more on the Series S
+profile (`=0` turns it off there); elsewhere you set it.
+
+- **Series X, the whole 24 GB card**: shared memory 10.0 against 13.1 GB at
+  its peak, the same speed.
+- **An 8 GB card's budget, Series S**: 7.5-7.8 against 9.9-10.8 GB, but about
+  1 GB less of the card for textures and 51-72 frames over 50 ms against 2-4.
+  So on an 8 GB card it may get a 16 GB PC further at the cost of stutter.
+
 ### Keyboard and mouse
 
 For play with keyboard and mouse, add two options to the line you start
@@ -516,8 +581,8 @@ Measured on 30 November and 1 December; how, and what a "stand-in" is, is in
 | **Graphics card with 8 GB** | Series S profile. The card stays under its budget (5.1 of 8 GB) at 11 to 18 frames a second in chapter 1 | an RTX 4060 Ti and a Radeon RX 6600, by their owners; a stand-in here |
 | **A processor with six cores** | The walk with camera turns at 2560x1440 with frame generation: 27 to 28 frames a second where sixteen cores make 32 to 33, and four times the frames over 50 ms (about 200 in a minute of turns against 55). Steadier with `--smooth`. A real Ryzen 5 7500F with an RTX 5070 Ti (Series S, DLSS Quality): 16.6 in a heavy part of the city with the defaults, 19.0 with a set of thread switches and a full preload | stand-in (this PC's processor held to six cores); the 7500F by its owner ([issue 43](https://github.com/KyleS98/VIctory-Neo/issues/43)) |
 | **32 GB of RAM** | The heaviest settings (Series X at 2560x1440, DLSS Performance, frame generation) at 32 to 33 frames a second, as with 64 GB | stand-in |
-| **A page file large enough** | RAM and page file together have to cover what the game commits: about 25 GB on the Series S profile, 33 to 40 GB on Series X, beside everything else that is open. A PC of 32 GB with a page file of under 10 GB stood still as the world loaded and closed, three runs of three, with 8 to 9.5 GB of RAM free and 0.3 to 1 GB of commit left. "System managed size" on a drive with room, or 32 GB and more. From 1 December the start says so when it is short (a line starting `memory`), and asks Windows for the room first: a page file Windows manages grows then and stays grown, so the world's load finds it (`--set VICTORY_PAGEFILE_GROW=0`: not asked). A refused commit of the title's memory is asked again for up to 20 s, and said in the log, where it ended the game at once ([issue 42](https://github.com/KyleS98/VIctory-Neo/issues/42), item 43 of [docs/neo-changes.md](docs/neo-changes.md)) | a 32 GB PC with an RTX 3080, by its owner ([issue 38](https://github.com/KyleS98/VIctory-Neo/issues/38)) |
-| **16 GB of RAM** | Not yet. A real 16 GB PC with an RTX 4060 Ti ran out of commit after 1 to 3 minutes of chapter 1 with a 24 GB page file; with a fixed 32 GB one commit held, and the runs ended after 2.5 to 3 minutes all the same, at the budget Windows gives the memory a card shares with the PC (half of it: 7.1 GB), which the layer's copies pass. The stand-in here (this PC with most of its memory locked away) ran the opening and the cell at 37 to 38 frames a second and could not show that limit, which follows the memory installed | the owner of the 16 GB PC ([issue 26](https://github.com/KyleS98/VIctory-Neo/issues/26)); stand-in |
+| **A page file large enough** | RAM and page file together have to cover what the game commits, beside everything else that is open: over a start into the cell the PC's commit rose by up to 34 GB on the Series S profile and 45 GB on Series X (2 December, with an 8, a 12 and a 24 GB card; Windows' developer mode on or off made no difference). A PC of 32 GB with a page file of under 10 GB stood still as the world loaded and closed, three runs of three, with 8 to 9.5 GB of RAM free and 0.3 to 1 GB of commit left. "System managed size" on a drive with room ([Windows settings](#windows-settings-to-check-once) has sizes for a page file you set yourself). From 1 December the start says so when it is short (a line starting `memory`, and from 2 December the size of page file that would do on that PC), and asks Windows for the room first: a page file Windows manages grows then and stays grown, so the world's load finds it (`--set VICTORY_PAGEFILE_GROW=0`: not asked). It asks for 46 GB on Series X and 35 on Series S from 2 December, 40 and 32 before, which was up to 5 GB short. A refused commit of the title's memory is asked again for up to 20 s, and said in the log, where it ended the game at once ([issue 42](https://github.com/KyleS98/VIctory-Neo/issues/42), items 43 and 52 of [docs/neo-changes.md](docs/neo-changes.md)) | a 32 GB PC with an RTX 3080, by its owner ([issue 38](https://github.com/KyleS98/VIctory-Neo/issues/38)); this PC |
+| **16 GB of RAM** | Not yet (with a card of 12 GB or more on the Series S profile, a better chance from 2 December: below). A real 16 GB PC with an RTX 4060 Ti ran out of commit after 1 to 3 minutes of chapter 1 with a 24 GB page file; with a fixed 32 GB one commit held, and the runs ended after 2.5 to 3 minutes all the same, at the budget Windows gives the memory a card shares with the PC (half of it: 7.1 GB), which the layer's copies pass. The stand-in here (this PC with most of its memory locked away) ran the opening and the cell at 37 to 38 frames a second and could not show that limit, which follows the memory installed | the owner of the 16 GB PC ([issue 26](https://github.com/KyleS98/VIctory-Neo/issues/26)); stand-in |
 | **Memory in use** | 6 to 16 GB once a scene has loaded (up to 40 GB while the world loads and the driver makes its pipelines, and with `--keep-memory`). The title's own part is about 11 GB, as on the console | this PC |
 
 What made that so:
@@ -548,7 +613,13 @@ memory for the card want more than that, about 4.9 GB of it in the 6 MB
 an RTX 4060 Ti by its owner,
 [issue 26](https://github.com/KyleS98/VIctory-Neo/issues/26)). Making those
 windows smaller is the open work there; two quick ways were measured on
-30 November and do not do it (`docs/neo-changes.md`, item 29).
+30 November and do not do it (`docs/neo-changes.md`, item 29). Since
+2 December a PC of 16 GB with a card of 12 GB or more (and Resizable BAR)
+keeps up to 3 GB of those windows in the card's own memory on the Series S
+profile: on a stand-in for it the shared memory's peak in the cell was 7.2
+to 8.6 GB against 10.0 to 10.6, three runs each, at the same speed (a 16 GB
+PC allows about 7.5). With an 8 GB card the same cost textures and
+stutter, so it is not done there (`docs/neo-changes.md`, item 52).
 
 ## What is not right yet
 

@@ -20,14 +20,23 @@
 //! ([`wait_for_commit`]).
 use std::fmt::Write as _;
 use std::sync::OnceLock;
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use windows_sys::Win32::System::SystemInformation::{GlobalMemoryStatusEx, MEMORYSTATUSEX};
 
 const GIB: u64 = 1 << 30;
-/// Commit to have left at the start, by profile: what the process was measured to take
-/// (docs/memory.md) and some for what else grows meanwhile.
-const WANTED_S: u64 = 32 * GIB;
-const WANTED_X: u64 = 40 * GIB;
+/// Commit to have left at the start, by profile: what the PC's commit was measured to rise by
+/// over a run into the prologue's cell, and a little more for what else grows meanwhile.
+/// Measured on 2 December 2026 (an RTX 3090 Ti; the rise of Windows' committed bytes from
+/// before the start to the most): Series X 43.2 to 44.1 GiB at 1440p and 44.7 at 4K, the
+/// same with Windows' developer mode on or off; Series S 28.9 to 29.8 GiB with an 8 GB card's
+/// budget, 31.6 to 32.9 with a 12 GB card's and 33.6 with the whole card. (It was 32 and 40
+/// before: short by up to 2 and 5 GiB, which a PC that had just that left then ran out of.)
+const WANTED_S: u64 = 35 * GIB;
+const WANTED_X: u64 = 46 * GIB;
+
+/// The page file the start suggested ([`page_file_for`]) in MB, for the line said when the
+/// commit runs out all the same (0: none was).
+static SUGGESTED_MB: AtomicU64 = AtomicU64::new(0);
 
 /// What to say on a PC with `available` bytes of commit left, of a limit of `limit`, and `ram`
 /// bytes of RAM, when the game should have `wanted`: nothing while it has them.
@@ -36,17 +45,28 @@ pub fn warning(available: u64, limit: u64, ram: u64, wanted: u64) -> Option<Stri
         return None;
     }
     let gb = |bytes: u64| bytes as f64 / GIB as f64;
+    let page = page_file_for(available, limit, ram, wanted);
     Some(format!(
         "Windows can give the game {:.0} GB more (RAM {:.0} GB + page file {:.0} GB, less what is in use now); \
          the game takes up to {:.0} GB as the world loads. If it stands still there and then closes, this is why: \
          make the page file larger (Settings > System > About > Advanced system settings > Performance > Advanced > \
-         Virtual memory: \"System managed size\" on a drive with 40 GB free, or a custom size of 32768 MB or more) \
+         Virtual memory: \"System managed size\" on a drive with {} GB free, or a custom size of {} MB or more) \
          and close what else is open",
         gb(available),
         gb(ram),
         gb(limit.saturating_sub(ram)),
         gb(wanted),
+        (page >> 30) + 8,
+        page >> 20,
     ))
+}
+
+/// The page file that gives the game `wanted` on a PC with `available` bytes of commit left, of
+/// a limit of `limit`, and `ram` bytes of RAM, as it is now: the page file it has and what is
+/// short, rounded up to 4 GiB.
+fn page_file_for(available: u64, limit: u64, ram: u64, wanted: u64) -> u64 {
+    let page = limit.saturating_sub(ram).saturating_add(wanted.saturating_sub(available));
+    page.div_ceil(4 * GIB).max(1) * 4 * GIB
 }
 
 /// [`warning`] for this PC and the console profile in use, said in the log too. Once, at the
@@ -68,6 +88,7 @@ pub fn said() -> Option<String> {
         ));
     }
     let line = warning(available, limit, ram, wanted)?;
+    SUGGESTED_MB.store(page_file_for(available, limit, ram, wanted) >> 20, Ordering::Relaxed);
     // ("left to commit": the words a launcher reading the log takes for this, VILauncher's
     // `log-commit-memory`, whose advice is the page file's.)
     tracing::warn!(
@@ -280,17 +301,24 @@ pub fn wait_for_commit(size: usize, mut again: impl FnMut() -> bool) -> bool {
         return false;
     }
     if !TOLD.swap(true, Ordering::Relaxed) {
+        // The size the start suggested, else one that is enough for Series X on a PC of 16 GB.
+        let page_mb = match SUGGESTED_MB.load(Ordering::Relaxed) {
+            0 => 40_960,
+            mb => mb,
+        };
         say(format_args!(
             "VIctory: Windows has no memory left to give the game: {} MB left to commit (RAM {} MB + page file {} MB, \
              nearly all in use) where {} bytes were asked for. Waiting up to {} s for Windows to grow the page file. If \
              the game closes now, this is why: make the page file larger (Settings > System > About > Advanced system \
-             settings > Performance > Advanced > Virtual memory: \"System managed size\" on a drive with 40 GB free, or \
-             a custom size of 32768 MB or more) and close what else is open",
+             settings > Performance > Advanced > Virtual memory: \"System managed size\" on a drive with {} GB free, or \
+             a custom size of {} MB or more) and close what else is open",
             available >> 20,
             ram >> 20,
             limit.saturating_sub(ram) >> 20,
             size,
-            WAIT.as_secs()
+            WAIT.as_secs(),
+            page_mb / 1024 + 8,
+            page_mb
         ));
     }
     let began = std::time::Instant::now();
@@ -328,13 +356,29 @@ mod tests {
         let (ram, limit) = (32_443u64 << 20, 42_220u64 << 20);
         let line = warning(28 * GIB, limit, ram, WANTED_S).unwrap();
         assert!(line.contains("28 GB more") && line.contains("RAM 32 GB") && line.contains("page file 10 GB"), "{line}");
-        assert!(line.contains("up to 32 GB") && line.contains("System managed size"), "{line}");
+        assert!(line.contains("up to 35 GB") && line.contains("System managed size"), "{line}");
+        // Its page file (9,777 MB) and what is short (7 GiB), rounded up to 4 GiB: 20 GiB.
+        assert!(line.contains("a drive with 28 GB free") && line.contains("a custom size of 20480 MB"), "{line}");
         // The same PC with a page file of 32 GB, and the test PC of 64 GB with one of 60.
         assert_eq!(warning(50 * GIB, 64 * GIB, ram, WANTED_S), None);
         assert_eq!(warning(100 * GIB, 124 * GIB, 64 * GIB, WANTED_X), None);
-        // Series X asks for more.
+        // Series X asks for more: 44 GiB left was enough for the 40 asked before, not for the
+        // 43 to 45 measured.
+        assert!(warning(44 * GIB, 64 * GIB, ram, WANTED_X).is_some());
         assert!(warning(36 * GIB, 64 * GIB, ram, WANTED_X).is_some());
         assert_eq!(warning(36 * GIB, 64 * GIB, ram, WANTED_S), None);
+    }
+
+    #[test]
+    fn the_page_file_asked_for_is_what_is_short_on_the_one_there_in_steps_of_4_gib() {
+        // A PC of 16 GB with a page file of 4 GB and 15 GB left, on Series X: 4 + 31 = 35, so 36.
+        let (ram, limit) = (16 * GIB, 20 * GIB);
+        assert_eq!(page_file_for(15 * GIB, limit, ram, WANTED_X), 36 * GIB);
+        // A PC of 32 GB with a page file of 2 GB and 30 GB left, on Series S: 2 + 5 = 7, so 8.
+        assert_eq!(page_file_for(30 * GIB, 34 * GIB, 32 * GIB, WANTED_S), 8 * GIB);
+        // Nothing short: the one there, rounded up (4 GiB for none).
+        assert_eq!(page_file_for(50 * GIB, 60 * GIB, 32 * GIB, WANTED_X), 28 * GIB);
+        assert_eq!(page_file_for(50 * GIB, 32 * GIB, 32 * GIB, WANTED_S), 4 * GIB);
     }
 
     #[test]

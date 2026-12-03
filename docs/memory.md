@@ -42,7 +42,11 @@ the owner of the real thing measured, it says so.
   shaders pick by index (so that none can be let go for not being drawn).
   Over the budget, Windows refuses new buffers, and the run ends. A finer
   grid for the windows and windows in place were both measured on
-  30 November and do not help (`docs/neo-changes.md`, item 29).
+  30 November and do not help (`docs/neo-changes.md`, item 29). From
+  2 December a PC of 16 GB with a card of 12 GB or more keeps up to 3 GB of
+  those windows in the card's own memory on the Series S profile, where the
+  card has Resizable BAR: on a stand-in the shared memory's peak was 7.2 to
+  8.6 GB against 10.0 to 10.6 (item 52).
 - **Page file.** What counts is *commit*: RAM plus page file. The process
   commits 25 GB on the Series S profile and 33 GB on Series X (to 40 GB at
   2560x1440 with frame generation), and the rest of the PC wants 8 to 20 GB
@@ -58,7 +62,9 @@ the owner of the real thing measured, it says so.
   pressure lines). The hand-back cannot help there: it gives back RAM, and
   commit stays. From 1 December the start says so, on the console and in
   the log (`memory` ... "Windows can give the game N GB more"), when less
-  commit is left than 32 GB on the Series S profile or 40 GB on Series X.
+  commit is left than 35 GB on the Series S profile or 46 GB on Series X
+  (32 and 40 until 2 December: the PC's commit was measured to rise by up
+  to 33.6 and 44.7 GB, item 52), and names the page file that would do.
 - **Disk.** The display driver keeps what it compiled for this title in its
   own cache: about 41 GB of 57 GB in NVIDIA's `DXCache` folder on the test PC
   after a preload.

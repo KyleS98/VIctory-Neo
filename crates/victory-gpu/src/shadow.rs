@@ -599,8 +599,8 @@ fn window_card_for(size: u64) -> Option<ID3D12Resource> {
 }
 
 /// The most bytes of windows outside buffers that lie in the card's memory
-/// and are filled by the CPU through the bus (`VICTORY_WINDOWS_BAR_MB`; 0, the
-/// default, none): one buffer (`D3D12_HEAP_TYPE_GPU_UPLOAD`), no CPU's side, no
+/// and are filled by the CPU through the bus (`VICTORY_WINDOWS_BAR_MB`; 0:
+/// none): one buffer (`D3D12_HEAP_TYPE_GPU_UPLOAD`), no CPU's side, no
 /// copy to send and no list of changes, unlike [`window_card_most`]. The CPU
 /// only writes them, as no shader is declared to write a window; if one were,
 /// its snapshot and compare would read through the bus, right but slow. In a
@@ -609,11 +609,81 @@ fn window_card_for(size: u64) -> Option<ID3D12Resource> {
 ///
 /// Windows go there while a fifth of the card's budget is free, as with
 /// [`window_room_for`], which this comes before.
+///
+/// Unset, it follows the PC and the card ([`default_windows_bar_mb`]),
+/// decided once the host has been made (until then none, and asked again: a
+/// window never makes the host for this). Without Resizable BAR the card has
+/// no such memory (`GPUUploadHeapSupported`) and the windows stay where they
+/// were.
 fn window_mapped_most() -> u64 {
     static MOST: std::sync::OnceLock<u64> = std::sync::OnceLock::new();
+    if let Some(&most) = MOST.get() {
+        return most;
+    }
+    let asked = std::env::var("VICTORY_WINDOWS_BAR_MB").ok().and_then(|v| v.trim().parse::<u64>().ok());
+    // (`VICTORY_SHARED_BUDGET_MB`, a test aid: the shared budget taken as this, for this
+    // choice only, so a PC with more memory makes the choice of one of 16 GB.)
+    let shared_aid = std::env::var("VICTORY_SHARED_BUDGET_MB").ok().and_then(|v| v.trim().parse::<u64>().ok());
+    let budgets = match asked {
+        Some(_) => None,
+        None => match crate::host::host_made() {
+            Some(host) => host.video_memory(),
+            None => return 0,
+        },
+    };
+    let [card, _, shared, _] = budgets.unwrap_or_default();
+    let shared_mb = shared_aid.unwrap_or(shared >> 20);
+    let series_s = crate::console::current() == crate::console::Console::SeriesS;
+    let mb = asked.unwrap_or_else(|| default_windows_bar_mb(shared_mb, card >> 20, series_s));
     *MOST.get_or_init(|| {
-        std::env::var("VICTORY_WINDOWS_BAR_MB").ok().and_then(|v| v.trim().parse::<u64>().ok()).unwrap_or(0) << 20
+        if mb > 0 && asked.is_some() {
+            tracing::info!(
+                target: "victory_gpu::memory",
+                mb,
+                "windows of title memory in the card's own memory, filled through the bus: up to {mb} MB, which the \
+                 PC's memory shared with the card does not hold (VICTORY_WINDOWS_BAR_MB)"
+            );
+        } else if mb > 0 {
+            tracing::info!(
+                target: "victory_gpu::memory",
+                mb,
+                shared_budget_mb = shared_mb,
+                card_budget_mb = card >> 20,
+                series_s,
+                "windows of title memory in the card's own memory, filled through the bus: up to {mb} MB, which the \
+                 PC's memory shared with the card does not hold, as on a PC of 16 GB with a card of 12 GB or more on \
+                 the Series S profile (VICTORY_WINDOWS_BAR_MB=0: none)"
+            );
+        }
+        mb << 20
     })
+}
+
+/// The memory shared with the card has a budget under this many MB on a PC of 16 GB of RAM:
+/// Windows gives the card half of the PC's memory (7,475 MB on issue 50's PC), and past that
+/// the driver gave up (`0x887A0005`: issues 48, 50, 51). On a PC of 24 GB it is about 12 GB.
+const SMALL_SHARED_MB: u64 = 10_240;
+/// A card with a budget of its own of this many MB or more: 12 GB cards (11,229 on an RTX
+/// 4070 SUPER; 8 GB cards have about 7,100, 10 GB ones about 9,200).
+const ROOMY_CARD_MB: u64 = 10_752;
+
+/// [`window_mapped_most`]'s default, in MB: 3,072 on the Series S profile where the PC's
+/// memory shared with the card has a budget under [`SMALL_SHARED_MB`] and the card one of
+/// [`ROOMY_CARD_MB`] or more; else none (0 for a budget not known).
+///
+/// Measured on 2 December 2026 in the prologue's cell, an RTX 3090 Ti held to a 12 GB card's
+/// budget (`--card-mb 12000`, `VICTORY_VRAM_BUDGET_MB=11229`), Series S at 1440p, three runs
+/// each: the shared memory's peak 7.2 to 8.6 GB against 10.0 to 10.6 (7.5 is what a 16 GB PC
+/// allows), 39.9 to 41.0 frames a second against 38.3 to 39.8, frames over 50 ms 2, 3 and 31
+/// against 1, 3 and 4, and the PC's commit 1.6 to 3.4 GB lower. With an 8 GB card's budget it
+/// cost textures and stutter (51 to 72 frames over 50 ms against 2 to 4), so not there; on
+/// Series X the peak stayed over 7.5 GB with it (10.0 against 13.1 on the whole card).
+fn default_windows_bar_mb(shared_budget_mb: u64, card_budget_mb: u64, series_s: bool) -> u64 {
+    if series_s && (1..SMALL_SHARED_MB).contains(&shared_budget_mb) && card_budget_mb >= ROOMY_CARD_MB {
+        3072
+    } else {
+        0
+    }
 }
 
 /// Bytes alive of windows in card memory the CPU maps.
@@ -7244,6 +7314,23 @@ mod window_tests {
         assert_eq!(super::default_window_card_mb(Some(8 * GIB)), 737);
         assert_eq!(super::default_window_card_mb(Some(11229 << 20)), 1010);
         assert_eq!(super::default_window_card_mb(Some(24 * GIB)), 1024);
+    }
+
+    #[test]
+    fn windows_go_to_card_memory_the_cpu_maps_on_a_16_gb_pc_with_a_12_gb_card_on_series_s() {
+        use super::default_windows_bar_mb as bar;
+        // Issue 50's PC's shared budget with a 12 GB card's budget, Series S: 3 GB of windows.
+        assert_eq!(bar(7_475, 11_229, true), 3072);
+        // Series X, or an 8 GB card (7,127) or a 10 GB one: none.
+        assert_eq!(bar(7_475, 11_229, false), 0);
+        assert_eq!(bar(7_475, 7_127, true), 0);
+        assert_eq!(bar(7_475, 9_200, true), 0);
+        // A PC of 24 or 32 GB (shared budgets of about 12 and 16 GB), or not known: none.
+        assert_eq!(bar(11_900, 11_229, true), 0);
+        assert_eq!(bar(16_200, 22_000, true), 0);
+        assert_eq!(bar(0, 11_229, true), 0);
+        // The whole 24 GB card on a 16 GB PC: there too.
+        assert_eq!(bar(7_475, 23_000, true), 3072);
     }
 
     /// An ask that may take any window takes the longest that holds all of
