@@ -2024,8 +2024,43 @@ impl Blocks {
         })
     }
 
+    #[cfg(test)]
     fn len(&self) -> usize {
         self.0.values().flat_map(|piece| piece.iter()).map(|word| word.count_ones() as usize).sum()
+    }
+}
+
+/// The placeholder sampling pass needs the number of held blocks every frame.
+struct HeldBlocks {
+    blocks: Blocks,
+    len: usize,
+}
+
+impl HeldBlocks {
+    const fn new() -> Self {
+        Self { blocks: Blocks::new(), len: 0 }
+    }
+
+    fn len(&self) -> usize {
+        self.len
+    }
+
+    fn contains(&self, block: usize) -> bool {
+        self.blocks.contains(block)
+    }
+
+    fn insert(&mut self, block: usize) {
+        self.len += usize::from(self.blocks.insert(block));
+    }
+
+    fn remove(&mut self, block: usize) -> bool {
+        let removed = self.blocks.remove(block);
+        self.len -= usize::from(removed);
+        removed
+    }
+
+    fn range(&self, range: impl RangeBounds<usize>) -> impl Iterator<Item = usize> + '_ {
+        self.blocks.range(range)
     }
 }
 
@@ -2145,7 +2180,7 @@ struct Guards {
     /// the copy can skip hundreds of MB of failing kernel reads per world frame.
     absent: Blocks,
     /// Of those, the ones in placeholders ([`known_holes`]).
-    held: Blocks,
+    held: HeldBlocks,
     /// Blocks that were absent and turned out to be other memory than views
     /// when something was there again: never guarded, copied every time.
     foreign: BTreeSet<usize>,
@@ -2219,7 +2254,7 @@ static GUARDS: Mutex<Guards> = Mutex::new(Guards {
     protected: Blocks::new(),
     clean: Blocks::new(),
     absent: Blocks::new(),
-    held: Blocks::new(),
+    held: HeldBlocks::new(),
     foreign: BTreeSet::new(),
     kernel: Vec::new(),
     changing: Vec::new(),
@@ -5109,6 +5144,25 @@ mod tests {
         }
         landed.note(usize::MAX / 4096, 1);
         assert!(!landed.since(usize::MAX / 4096, 0, 1));
+    }
+
+    #[test]
+    fn count_held_blocks_once() {
+        let mut held = HeldBlocks::new();
+        let blocks = [3, 64, Blocks::IN_PIECE];
+        assert_eq!(held.len(), 0);
+        for (i, block) in blocks.into_iter().enumerate() {
+            held.insert(block);
+            held.insert(block);
+            assert_eq!(held.len(), i + 1);
+        }
+        assert!(held.range(..).eq(blocks));
+        for (i, block) in blocks.into_iter().enumerate() {
+            assert!(held.remove(block));
+            assert!(!held.remove(block));
+            assert_eq!(held.len(), blocks.len() - i - 1);
+        }
+        assert!(held.range(..).next().is_none());
     }
 
     /// The set of blocks against another of the same.
