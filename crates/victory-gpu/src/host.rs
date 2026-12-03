@@ -10955,6 +10955,8 @@ struct Meter {
     #[cfg(feature = "diagnostics")]
     copy_stats_frames: u64,
     drawn: u64,
+    /// Submission totals at the last frame-rate line.
+    submission: [u64; 2],
     logged: std::time::Instant,
     /// The last present counted, and the intervals between presents since
     /// the last frame-rate line, in ms: what the average hides (stutter).
@@ -10991,11 +10993,11 @@ struct LongFrames {
 }
 
 impl LongFrames {
-    fn present(&mut self, interval: f32) {
+    fn present(&mut self, interval: f32, submission: [u64; 2]) {
         static ON: OnceLock<bool> = OnceLock::new();
         let now = [
-            SUBMISSION_US[0].load(Ordering::Relaxed),
-            SUBMISSION_US[1].load(Ordering::Relaxed),
+            submission[0],
+            submission[1],
             PREPARING[0].load(Ordering::Relaxed),
             PREPARING[1].load(Ordering::Relaxed),
             PREPARING[2].load(Ordering::Relaxed),
@@ -11004,9 +11006,15 @@ impl LongFrames {
             COPY_BACK[1].load(Ordering::Relaxed),
             crate::draw::drawn(),
         ];
-        // (The frame-rate line takes the first eight back to zero: a counter under what it was
-        // has only this frame's part in it.)
-        let d: [u64; 9] = std::array::from_fn(|i| if now[i] >= self.seen[i] { now[i] - self.seen[i] } else { now[i] });
+        // Submission totals and draws accumulate across frame-rate lines.
+        // The line still resets the copy and texture counters.
+        let d: [u64; 9] = std::array::from_fn(|i| {
+            if i < 2 || now[i] >= self.seen[i] {
+                now[i].wrapping_sub(self.seen[i])
+            } else {
+                now[i]
+            }
+        });
         self.seen = now;
         self.frames += 1;
         let sent_now = [SENT[0].load(Ordering::Relaxed), SENT[1].load(Ordering::Relaxed)];
@@ -11083,16 +11091,20 @@ impl LongFrames {
 impl Meter {
     fn new() -> Self {
         let now = std::time::Instant::now();
+        let submission = SUBMISSION_US.each_ref().map(|total| total.load(Ordering::Relaxed));
+        let mut long = LongFrames::default();
+        long.seen[..2].copy_from_slice(&submission);
         Meter {
             since: now,
             frames: 0,
             #[cfg(feature = "diagnostics")]
             copy_stats_frames: 0,
             drawn: crate::draw::drawn(),
+            submission,
             logged: now,
             last: now,
             intervals: Vec::with_capacity(512),
-            long: LongFrames::default(),
+            long,
             caption: None,
         }
     }
@@ -11118,7 +11130,9 @@ impl Meter {
         let now = std::time::Instant::now();
         let interval = (now - self.last).as_secs_f32() * 1000.0;
         self.intervals.push(interval);
-        self.long.present(interval);
+        // Both reports end at the same present-time sample.
+        let submission = SUBMISSION_US.each_ref().map(|total| total.load(Ordering::Relaxed));
+        self.long.present(interval, submission);
         self.last = now;
         let elapsed = self.since.elapsed();
         if elapsed < std::time::Duration::from_secs(1) {
@@ -11135,8 +11149,9 @@ impl Meter {
         (self.since, self.frames, self.drawn) = (std::time::Instant::now(), 0, drawn);
         // Of a frame, ms preparing submissions and ms waiting for the GPU.
         let [cpu, gpu] = [0, 1].map(|i| {
-            SUBMISSION_US[i].swap(0, Ordering::Relaxed) as f64 / 1000.0 / frames
+            submission[i].wrapping_sub(self.submission[i]) as f64 / 1000.0 / frames
         });
+        self.submission = submission;
         let [copy_ms, copy_mb, texture_ms, texture_mb] = [0, 1, 2, 3].map(|i| {
             let scale = if i % 2 == 0 { 1e3 } else { 1e6 };
             PREPARING[i].swap(0, Ordering::Relaxed) as f64 / scale / frames
