@@ -298,6 +298,11 @@ pub(crate) struct Play {
     /// starts with (under 9,000: an 8 GB card). Found out unless given; 0: not looked for.
     #[arg(long, value_name = "MB")]
     card_mb: Option<u64>,
+    /// The PC's memory in MB, for the settings a PC with little of it starts with together
+    /// with a card under 9 GB on the Series S profile (under 20,000: a PC of 16 GB). Found
+    /// out unless given; 0: not looked for.
+    #[arg(long, value_name = "MB")]
+    ram_mb: Option<u64>,
     /// Add or override a switch, as often as needed: `--set VICTORY_X=1`.
     #[arg(long = "set", value_name = "NAME=VALUE")]
     more: Vec<String>,
@@ -432,6 +437,39 @@ fn card_mb(o: &Play) -> Option<u64> {
         #[cfg(not(windows))]
         None => None,
     }
+}
+
+/// A PC with less memory than this many MB starts, with a card under [`SMALL_CARD_MB`] on the
+/// Series S profile, with the settings of [`small_pc`]: 16 GB PCs report 15,300 to 16,300.
+const SMALL_PC_MB: u64 = 20_000;
+
+/// The PC's memory in MB: `--ram-mb`, else what Windows says (`None`: not looked for).
+fn ram_mb(o: &Play) -> Option<u64> {
+    match o.ram_mb {
+        Some(0) => None,
+        Some(mb) => Some(mb),
+        #[cfg(windows)]
+        None => victory_hle::commit::installed_ram().map(|bytes| bytes >> 20),
+        #[cfg(not(windows))]
+        None => None,
+    }
+}
+
+/// What a PC of 16 GB with a card under 9 GB starts with on the Series S profile, on top of
+/// [`small_card`] (the saved menu and `--set` still win): up to 2 GB of the windows over title
+/// memory in the card's own memory, written through Resizable BAR (without it nothing changes),
+/// and textures held to 80 % of the card's budget so that those windows have room there.
+///
+/// Such a PC ends at the budget Windows gives the memory a card shares with the PC, half of the
+/// PC's (about 7.1 GB), which the windows fill: with the defaults, a real one (Ryzen 7 7700,
+/// 15.5 GB, RTX 4060 Ti 8 GB, Series S, DLSS Quality, `--smooth`) ended after 2.5 to 3 minutes of
+/// chapter 1 whatever its page file. With these two switches set by hand its owner played 35.9,
+/// 20.3 and 8.4 minutes (the last two closed by the owner) at a median of 13 to 15 frames a
+/// second, the shared memory's peak 6.2 to 6.9 GB; with 1.5 GB of windows and the textures left
+/// at 94 %, 15.5 minutes (KyleS98/VIctory-Neo issue 26, 2 December). What ends such a run now is
+/// a respawn, which adds 0.6 to 0.9 GB of windows within seconds.
+fn small_pc() -> [(&'static str, &'static str); 2] {
+    [("VICTORY_WINDOWS_BAR_MB", "2048"), ("VICTORY_TEXTURE_ROOM_PERCENT", "80")]
 }
 
 /// What a card with little memory of its own starts with (the saved menu and `--set` still
@@ -592,8 +630,14 @@ fn settings(o: &Play, menu: &[(String, String)], streamline: Option<&Path>) -> (
     if (1..60).contains(&fps) {
         set("VICTORY_FRAME_INTERVAL_MS", &format!("{:.3}", 1000.0 / f64::from(fps)));
     }
-    if card_mb(o).is_some_and(|mb| mb < SMALL_CARD_MB) {
+    let small = card_mb(o).is_some_and(|mb| mb < SMALL_CARD_MB);
+    if small {
         for (k, v) in small_card(series_s, framegen_x.is_some()) {
+            s.insert(k.to_owned(), v.to_owned());
+        }
+    }
+    if small && series_s && ram_mb(o).is_some_and(|mb| mb < SMALL_PC_MB) {
+        for (k, v) in small_pc() {
             s.insert(k.to_owned(), v.to_owned());
         }
     }
@@ -1325,6 +1369,9 @@ fn restart_args(o: &Play, exe: &Path) -> String {
     if let Some(mb) = o.card_mb {
         args.extend(["--card-mb".to_owned(), mb.to_string()]);
     }
+    if let Some(mb) = o.ram_mb {
+        args.extend(["--ram-mb".to_owned(), mb.to_string()]);
+    }
     for more in &o.more {
         args.extend(["--set".to_owned(), quoted(more)]);
     }
@@ -1365,9 +1412,39 @@ mod tests {
             low_memory: false,
             keep_memory: false,
             card_mb: Some(0),
+            ram_mb: Some(0),
             more: Vec::new(),
             preload: false,
         }
+    }
+
+    #[test]
+    fn a_pc_of_16_gb_with_an_8_gb_card_on_series_s_keeps_windows_in_the_cards_memory() {
+        let get = |s: &BTreeMap<String, String>, k: &str| s.get(k).cloned();
+        let mut o = options();
+        (o.series_s, o.card_mb, o.ram_mb) = (true, Some(8_100), Some(15_500));
+        let (s, _) = settings(&o, &[], None);
+        assert_eq!(get(&s, "VICTORY_WINDOWS_BAR_MB").as_deref(), Some("2048"));
+        assert_eq!(get(&s, "VICTORY_TEXTURE_ROOM_PERCENT").as_deref(), Some("80"));
+        // The small card's other settings stay.
+        assert_eq!(get(&s, "VICTORY_TEXTURE_MAX").as_deref(), Some("1024"));
+        // A PC of 32 GB, a card of 12 GB (the layer's own default covers it), Series X, or the
+        // memory not looked for: the small card's settings only, or none.
+        o.ram_mb = Some(32_000);
+        let (s, _) = settings(&o, &[], None);
+        assert_eq!(get(&s, "VICTORY_WINDOWS_BAR_MB"), None);
+        assert_eq!(get(&s, "VICTORY_TEXTURE_ROOM_PERCENT").as_deref(), Some("94"));
+        (o.ram_mb, o.card_mb) = (Some(15_500), Some(12_000));
+        assert_eq!(get(&settings(&o, &[], None).0, "VICTORY_WINDOWS_BAR_MB"), None);
+        (o.card_mb, o.series_s) = (Some(8_100), false);
+        assert_eq!(get(&settings(&o, &[], None).0, "VICTORY_WINDOWS_BAR_MB"), None);
+        (o.series_s, o.ram_mb) = (true, Some(0));
+        assert_eq!(get(&settings(&o, &[], None).0, "VICTORY_WINDOWS_BAR_MB"), None);
+        // `--set` still wins, and the option is kept over a restart.
+        o.ram_mb = Some(15_500);
+        o.more = vec!["VICTORY_WINDOWS_BAR_MB=0".to_owned()];
+        assert_eq!(get(&settings(&o, &[], None).0, "VICTORY_WINDOWS_BAR_MB").as_deref(), Some("0"));
+        assert!(restart_args(&o, Path::new("x.exe")).contains("--ram-mb 15500"));
     }
 
     #[test]
