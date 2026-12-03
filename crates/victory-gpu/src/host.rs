@@ -5025,6 +5025,24 @@ fn read_backs(list: &HostList) {
     }
 }
 
+/// Borrow short plans, or join touching and overlapping ranges in a scratch copy.
+fn with_read_back_ranges(declared: &[(usize, usize)], consume: impl FnOnce(&[(usize, usize)])) {
+    if declared.len() <= 1 {
+        consume(declared);
+    } else {
+        let mut ranges = declared.to_vec();
+        ranges.sort_unstable();
+        ranges.dedup_by(|next, previous| {
+            if next.0 > previous.1 {
+                return false;
+            }
+            previous.1 = previous.1.max(next.1);
+            true
+        });
+        consume(&ranges);
+    }
+}
+
 /// After the card ran what declared `back`: what shaders wrote there goes
 /// into title memory, and the ranges are done with.
 fn hand_back(back: &[Declared]) {
@@ -5036,16 +5054,9 @@ fn hand_back(back: &[Declared]) {
             if shadow.carded() {
                 continue;
             }
-            let mut sorted = declared.clone();
-            sorted.sort_unstable();
-            let mut spans: Vec<(usize, usize)> = Vec::new();
-            for (from, to) in sorted {
-                match spans.last_mut() {
-                    Some(last) if from <= last.1 => last.1 = last.1.max(to),
-                    _ => spans.push((from, to)),
-                }
-            }
-            work.extend(spans.into_iter().map(|(from, to)| (shadow.clone(), from, to)));
+            with_read_back_ranges(declared, |spans| {
+                work.extend(spans.iter().copied().map(|(from, to)| (shadow.clone(), from, to)));
+            });
         }
         #[cfg(feature = "diagnostics")]
         let scanning = std::time::Instant::now();
@@ -5075,21 +5086,14 @@ fn hand_back(back: &[Declared]) {
         // MB shaders wrote. Only ranges that overlap or touch are
         // joined: what lies between two was not given to shaders (the
         // snapshot does not hold it).
-        let mut sorted = declared.clone();
-        sorted.sort_unstable();
-        let mut spans: Vec<(usize, usize)> = Vec::new();
-        for (from, to) in sorted {
-            match spans.last_mut() {
-                Some(last) if from <= last.1 => last.1 = last.1.max(to),
-                _ => spans.push((from, to)),
+        with_read_back_ranges(declared, |spans| {
+            for &(from, to) in spans {
+                let written = shadow.copy_back(from, to - from);
+                COPY_BACK[1].fetch_add(written as u64, Ordering::Relaxed);
+                #[cfg(feature = "diagnostics")]
+                crate::copystat::compared(from, to - from, written);
             }
-        }
-        for (from, to) in spans {
-            let written = shadow.copy_back(from, to - from);
-            COPY_BACK[1].fetch_add(written as u64, Ordering::Relaxed);
-            #[cfg(feature = "diagnostics")]
-            crate::copystat::compared(from, to - from, written);
-        }
+        });
         shadow.copy_back_done(declared);
     }
 }
