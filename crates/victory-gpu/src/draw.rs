@@ -3623,20 +3623,30 @@ impl State {
         }
         let required = PASS_BUDGET.get().is_some_and(|(_, _, bake)| bake);
         // (And what the queue knew of each, `known`: see `Tells`.)
-        let (mut due, mut known, census) =
+        let (mut due, known, census) =
             before(2, || host.texture_slots_due_known(frame, if baking { 1 << 16 } else { 4096 }));
         // (Those that are due later after all that are due.)
         let on_time = due.len();
+        let mut later_known = Vec::new();
         if baking {
             before(2, || {
                 let taken: std::collections::HashSet<u32> = due.iter().map(|&(index, _)| index).collect();
                 static AHEAD: AtomicU64 = AtomicU64::new(u64::MAX);
                 let again = AHEAD.swap(frame, Ordering::Relaxed) == frame;
                 let (ahead, ahead_known, _) = host.texture_slots_due_known(frame + BAKE_AHEAD[usize::from(again)], 1 << 16);
-                for (slot, knew) in ahead.into_iter().zip(ahead_known) {
+                // Keep a separate prefix for the appended slots. A checked slot
+                // due later need not materialize unchecked on-time entries.
+                let prefix = ahead_known.iter().zip(&ahead)
+                    .rposition(|(value, slot)| value.is_some() && !taken.contains(&slot.0))
+                    .map_or(0, |last| last + 1);
+                let kept = ahead[..prefix].iter().filter(|slot| !taken.contains(&slot.0)).count();
+                later_known.reserve_exact(kept);
+                for (pos, slot) in ahead.into_iter().enumerate() {
                     if !taken.contains(&slot.0) {
+                        if pos < prefix {
+                            later_known.push(ahead_known[pos]);
+                        }
                         due.push(slot);
-                        known.push(knew);
                     }
                 }
             });
@@ -3739,7 +3749,12 @@ impl State {
         let mut served = true;
         let mut tells = Tells { host, told: Vec::with_capacity(Tells::BATCH) };
         use crate::descriptor::host::Told;
-        for ((index, write), knew) in due.into_iter().zip(known) {
+        for (pos, (index, write)) in due.into_iter().enumerate() {
+            let knew = if pos < on_time {
+                known.get(pos)
+            } else {
+                later_known.get(pos - on_time)
+            }.copied().flatten();
             let at_time = began.elapsed() > span;
             if at_time || SPENT.load(Ordering::Relaxed) >= bytes_at_most {
                 HEAP_TEXTURE_PASSES[if at_time { 6 } else { 7 }].fetch_add(1, Ordering::Relaxed);
