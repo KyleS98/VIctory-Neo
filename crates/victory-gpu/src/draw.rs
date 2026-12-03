@@ -1334,10 +1334,17 @@ fn dropped(pipeline: usize) {
 }
 
 /// Dispatches run on the host so far.
-static DISPATCHED: AtomicU64 = AtomicU64::new(0);
+#[repr(align(64))]
+struct DispatchCount(AtomicU64);
+
+// Direct and indirect recordings can update their counts on different
+// threads. Put the counts on separate cache lines and sum them for the log.
+static DIRECT_DISPATCHES: DispatchCount = DispatchCount(AtomicU64::new(0));
+static INDIRECT_DISPATCHES: DispatchCount = DispatchCount(AtomicU64::new(0));
 
 pub(crate) fn dispatched() -> u64 {
-    DISPATCHED.load(Ordering::Relaxed)
+    DIRECT_DISPATCHES.0.load(Ordering::Relaxed)
+        .wrapping_add(INDIRECT_DISPATCHES.0.load(Ordering::Relaxed))
 }
 
 /// What a render target or depth view of the host is made from: the host
@@ -4330,7 +4337,7 @@ impl State {
         // SAFETY: an open list with everything set.
         unsafe { list.list.Dispatch(x, y, z) };
         self.buffers_written();
-        DISPATCHED.fetch_add(1, Ordering::Relaxed);
+        DIRECT_DISPATCHES.0.fetch_add(1, Ordering::Relaxed);
         if let Some(role) = p.stages.first().and_then(|s| s.shader.ambient)
             && crate::ambient::on()
             && ![x, y, z].contains(&0)
@@ -6165,7 +6172,7 @@ impl State {
         // the window reads it with no barrier, and the next clamp moves it
         // back (`crate::indirect`).
         if kind == DISPATCH {
-            DISPATCHED.fetch_add(1, Ordering::Relaxed);
+            INDIRECT_DISPATCHES.0.fetch_add(1, Ordering::Relaxed);
         } else {
             DRAWN.fetch_add(1, Ordering::Relaxed);
         }
