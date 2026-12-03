@@ -2396,8 +2396,7 @@ fn staging(resource: This, copy: &crate::resource::HostTexture, first: u32) -> O
         return Some(s.clone());
     }
     let (memory, desc) = crate::resource::texture_memory(resource)?;
-    let Some(layout) = crate::resource::texture_layout(&desc).map(|t| t.planes[0].layout.clone())
-    else {
+    let Some(layout) = crate::resource::first_texture_plane_layout(&desc) else {
         once!(
             ?desc,
             "texture contents without a console layout not uploaded"

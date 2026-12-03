@@ -197,6 +197,12 @@ pub(crate) fn texture_layout(desc: &ResourceDesc) -> Option<texture::Texture> {
     .ok()
 }
 
+/// The layout of the first console texture plane, moved from the full layout.
+#[cfg(windows)]
+pub(crate) fn first_texture_plane_layout(desc: &ResourceDesc) -> Option<texture::Layout> {
+    texture_layout(desc)?.planes.into_iter().next().map(|plane| plane.layout)
+}
+
 /// Bytes and alignment a resource takes: buffers their width (64 KiB
 /// aligned), textures their console layout (formats it does not know:
 /// every mip of every array slice and sample, packed, 64 KiB aligned),
@@ -2687,7 +2693,7 @@ pub(crate) fn card_accounting(room: bool, due: [u64; 5], never: Vec<(u64, u64)>,
                 on_demand[1] += bytes;
                 continue;
             }
-            let Some(layout) = texture_layout(&desc).map(|t| t.planes[0].layout.clone()) else {
+            let Some(layout) = first_texture_plane_layout(&desc) else {
                 c[6] += 1;
                 continue;
             };
