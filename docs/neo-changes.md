@@ -1830,3 +1830,44 @@ profiler, and A/B switches that flip while the game runs.
     whole card at 2560x1440: 15,122 MB = 10,093 + 1,660 + 2,183 + 18 +
     1,168. The counts are the ones the room test and the copies' line keep
     already.
+
+58. **The particle light atlas runs as two half-waves, with the held outside
+    batch** (3 December; a new preload;
+    [issue 25](https://github.com/KyleS98/VIctory-Neo/issues/25),
+    [pull request 52](https://github.com/KyleS98/VIctory-Neo/pull/52)).
+    `ptfx_CS_lightAtlas_Sprite` and `_Trail` are 64-lane compute programs
+    with 129 registers a lane. On cards with 32-lane waves they were folded
+    (two console lanes to a host lane): 258 registers a lane, past the 255 an
+    NVIDIA thread has, so the driver spills inside their loop over every
+    light of every particle. In a bar of "Welcome Home" one dispatch held an
+    RTX 4090 for 141 ms (thefrenchwickler: 6 to 12 frames a second, 24 to 25
+    with the program left out); in clubs the RTX 4090 of pull request 52
+    waited 35 to 75 ms a frame for the card at 8 to 15 (Kajcsi); upstream
+    measured 13 to 135 ms of card time a frame indoors on an RTX 5070. Their
+    wave operations are a min, a max and an OR of the lanes' light words, and
+    each lane then takes only the lights of its own bits, so each 32-lane
+    half doing them alone gives every lane the same lights: the half-wave
+    form is exact for them. Upstream's 38c1d10a (nyxctura), carried as it is;
+    Kajcsi brought it here first, in pull request 52. `VICTORY_WAVE_FOLDED_SKIP`
+    unset is `lightAtlas`; set it empty to fold them again. Where those
+    rooms' particles are few, the cell and the walk on the RTX 3090 Ti, the
+    frame rate and the picture are unchanged: at 2560x1440 36.5 and 36.8
+    frames a second against 36.5 and 36.1, at 4K 30.1 against 30.1, the walk
+    32.8 against 31.8; the hair whole and the wall clean in every run.
+    With it, the ten commits of the outside batch held for an update that
+    needs a new preload anyway (avt0m4t; pull requests 55, 59, 62, 66, 70,
+    72, 84, 92, 122 and 123): the decoder and the DXIL writer allocate less,
+    the pipeline book is read and written with fewer copies, the preload's
+    watchdog wakes when its reader ends, each precompile reports its cache
+    outcome as it happens, and the translator's test-only files are out of
+    the cache's fingerprint. Every translation comes out as before: all 25,689 programs of
+    `shaders.rpf` translated with and without them give the same bytes, and
+    against the build before this update only the light atlas pair differs.
+    A full preload with it, with the pipeline book of earlier runs in an
+    empty cache: 88,610 pipelines made in 874 s (the five without a host
+    pipeline are the compute programs that never translate), 15,607 of the
+    15,608 loading and slow ones in the library; the first start after it
+    made 1,617 more pipelines as it ran (35.2 frames a second), the second
+    ran at 36.6.
+    **The first start after this update translates every shader again: run
+    the preload once more.**

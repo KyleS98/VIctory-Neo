@@ -86,13 +86,20 @@ pub fn decode(code: &[u8]) -> Result<Vec<Instruction>, ShaderError> {
     let mut found = BTreeMap::new();
     let mut pending = vec![0usize];
     while let Some(mut offset) = pending.pop() {
-        while !found.contains_key(&offset) {
+        while let std::collections::btree_map::Entry::Vacant(slot) = found.entry(offset) {
             let inst = instruction(code, offset)?;
             let next = offset + 4 * inst.words.len();
-            let flow = control(&inst, code.len(), |at| {
-                found.range(..at).next_back().map(|(_, i)| i)
-            })?;
-            found.insert(offset, inst);
+            let direct = flow(&inst, next, code.len())?;
+            let flow = if may_jump_far(&inst, direct) {
+                // This form uses earlier entries. Finish that lookup before inserting.
+                let target = far_jump(|at| found.range(..at).next_back().map(|(_, i)| i), &inst, code.len())?;
+                let flow = target.map_or(Flow::Stop, Flow::Jump);
+                found.insert(offset, inst);
+                flow
+            } else {
+                slot.insert(inst);
+                direct
+            };
             match flow {
                 Flow::Next => offset = next,
                 Flow::Stop => break,
@@ -133,11 +140,16 @@ pub(crate) fn control<'a>(
     before: impl Fn(usize) -> Option<&'a Instruction>,
 ) -> Result<Flow, ShaderError> {
     Ok(match flow(inst, inst.offset + 4 * inst.words.len(), len)? {
-        Flow::Stop if inst.name() == Some("s_setpc_b64") => {
+        flow if may_jump_far(inst, flow) => {
             far_jump(before, inst, len)?.map_or(Flow::Stop, Flow::Jump)
         }
         flow => flow,
     })
+}
+
+/// This stop can be a compiler-encoded far jump, whose target needs prior code.
+fn may_jump_far(inst: &Instruction, flow: Flow) -> bool {
+    flow == Flow::Stop && inst.name() == Some("s_setpc_b64")
 }
 
 fn flow(inst: &Instruction, next: usize, len: usize) -> Result<Flow, ShaderError> {
@@ -295,12 +307,16 @@ fn instruction(code: &[u8], offset: usize) -> Result<Instruction, ShaderError> {
             _ => return Err(isa(offset, "unknown encoding")),
         }
     };
+    let bytes = code
+        .get(offset..offset + 4 * len)
+        .ok_or(isa(offset, "instruction runs past the end of the code"))?;
+    let words = bytes.as_chunks::<4>().0.iter().copied().map(u32::from_le_bytes).collect();
     let opcode = opcode as u16;
     Ok(Instruction {
         offset,
         encoding,
         opcode,
-        words: (0..len).map(word).collect::<Result<_, _>>()?,
+        words,
         vgpr_base: (0, 0),
         name: name(encoding, opcode),
     })

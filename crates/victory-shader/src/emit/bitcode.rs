@@ -431,11 +431,52 @@ impl Module {
         }
     }
 
+    /// Reuse the original declaration by name while interning every requested signature.
+    pub(super) fn dx_op(&mut self, suffix: &str, ret: Ty, opcode_ty: Ty, args: &[V], attr: Attr) -> V {
+        const PREFIX: &[u8; 6] = b"dx.op.";
+        let mut inline = [0; 64];
+        let owned;
+        let name = if suffix.len() <= inline.len() - PREFIX.len() {
+            let end = PREFIX.len() + suffix.len();
+            inline[..PREFIX.len()].copy_from_slice(PREFIX);
+            inline[PREFIX.len()..end].copy_from_slice(suffix.as_bytes());
+            std::str::from_utf8(&inline[..end]).expect("prefix and suffix are UTF-8")
+        } else {
+            owned = format!("dx.op.{suffix}");
+            &owned
+        };
+
+        let existing = self.func_ids.get(name).copied();
+        if let Some(i) = existing {
+            let ty = self.funcs[i as usize].ty;
+            if let TypeDef::Func(found_ret, params) = &self.types[ty.0 as usize]
+                && let Some((first, rest)) = params.split_first()
+                && *found_ret == ret && *first == opcode_ty && rest.len() == args.len()
+                && rest.iter().zip(args).all(|(&t, &v)| t == self.type_of(v))
+            {
+                self.ptr(ty);
+                return V::Func(i);
+            }
+        }
+        let mut params = vec![opcode_ty];
+        params.extend(args.iter().map(|&a| self.type_of(a)));
+        let ty = self.func_ty(ret, params);
+        self.ptr(ty);
+        match existing {
+            Some(i) => V::Func(i),
+            None => self.insert_function(name, ty, Some(attr), false),
+        }
+    }
+
     /// A function declaration (or `main` with `body`), found by name.
     pub fn function(&mut self, name: &str, ty: Ty, attr: Option<Attr>, body: bool) -> V {
         if let Some(&i) = self.func_ids.get(name) {
             return V::Func(i);
         }
+        self.insert_function(name, ty, attr, body)
+    }
+
+    fn insert_function(&mut self, name: &str, ty: Ty, attr: Option<Attr>, body: bool) -> V {
         let i = self.funcs.len() as u32;
         self.funcs.push(Func {
             name: name.into(),
@@ -708,31 +749,27 @@ impl Module {
                 TypeDef::Ptr(p, space) => w.record(8, &[u64::from(p.0), u64::from(*space)]),
                 TypeDef::Array(n, e) => w.record(11, &[u64::from(*n), u64::from(e.0)]),
                 TypeDef::Struct(name, fields) => {
-                    let mut r = vec![0];
-                    r.extend(fields.iter().map(|f| u64::from(f.0)));
+                    let fields = fields.iter().map(|f| u64::from(f.0));
                     match name {
                         Some(n) => {
-                            w.record(19, &chars(n));
-                            w.record(20, &r);
+                            w.record_with_tail(19, &[], n.bytes().map(u64::from));
+                            w.record_with_tail(20, &[0], fields);
                         }
-                        None => w.record(18, &r),
+                        None => w.record_with_tail(18, &[0], fields),
                     }
                 }
                 TypeDef::Func(ret, params) => {
-                    let mut r = vec![0, u64::from(ret.0)];
-                    r.extend(params.iter().map(|p| u64::from(p.0)));
-                    w.record(21, &r);
+                    w.record_with_tail(21, &[0, u64::from(ret.0)], params.iter().map(|p| u64::from(p.0)));
                 }
             }
         }
         w.exit();
 
-        w.record(2, &chars("dxil-ms-dx"));
-        w.record(
+        w.record_with_tail(2, &[], "dxil-ms-dx".bytes().map(u64::from));
+        w.record_with_tail(
             3,
-            &chars(
-                "e-m:e-p:32:32-i1:32-i8:32-i16:32-i32:32-i64:64-f16:32-f32:32-f64:64-n8:16:32:64",
-            ),
+            &[],
+            "e-m:e-p:32:32-i1:32-i8:32-i16:32-i32:32-i64:64-f16:32-f32:32-f64:64-n8:16:32:64".bytes().map(u64::from),
         );
         let first_const = (self.globals.len() + self.funcs.len()) as u64;
         for g in &self.globals {
@@ -796,8 +833,7 @@ impl Module {
                 Const::Int(v) => w.record(4, &[signed(*v)]),
                 Const::Float(bits) => w.record(6, &[u64::from(*bits)]),
                 Const::Aggregate(ids) => {
-                    let r: Vec<u64> = ids.iter().map(|&i| const_id(i)).collect();
-                    w.record(7, &r);
+                    w.record_with_tail(7, &[], ids.iter().map(|&i| const_id(i)));
                 }
             }
         }
@@ -837,23 +873,32 @@ impl Module {
         // An empty latch (only a branch back to its loop header) is folded
         // into its one predecessor, so the exiting block is the latch as in
         // DXC's loops; the AMD driver hangs on divergent loops otherwise.
-        let mut preds = vec![Vec::new(); self.blocks.len()];
+        #[derive(Clone, Copy)]
+        enum Predecessors {
+            None,
+            One(usize),
+            Multiple,
+        }
+        let mut preds = vec![Predecessors::None; self.blocks.len()];
         for &b in &post {
             for &s in succs(b).iter() {
-                preds[s].push(b);
+                preds[s] = match preds[s] {
+                    Predecessors::None => Predecessors::One(b),
+                    _ => Predecessors::Multiple,
+                };
             }
         }
         let mut fold = vec![None; self.blocks.len()];
         for &b in &post {
             let blk = &self.blocks[b];
-            if let (Some(Term::Br(h)), true, [p]) = (
+            if let (Some(Term::Br(h)), true, Predecessors::One(p)) = (
                 blk.term,
                 blk.phis.iter().all(|&i| !live[i as usize]) && blk.body.is_empty(),
-                &preds[b][..],
+                preds[b],
             ) && pos[h] < pos[b]
-                && !succs(*p).contains(&h)
+                && !succs(p).contains(&h)
             {
-                fold[b] = Some((*p, h));
+                fold[b] = Some((p, h));
             }
         }
         let layout: Vec<usize> = post.into_iter().filter(|&b| fold[b].is_none()).collect();
@@ -893,21 +938,17 @@ impl Module {
         w.enter(METADATA_BLOCK, 3);
         for m in &self.mds {
             match m {
-                MdDef::Str(s) => w.record(1, &chars(s)),
+                MdDef::Str(s) => w.record_with_tail(1, &[], s.bytes().map(u64::from)),
                 MdDef::Value(ty, v) => w.record(2, &[u64::from(ty.0), u64::from(abs(*v))]),
                 MdDef::Node(ops) => {
-                    let r: Vec<u64> = ops
-                        .iter()
-                        .map(|o| o.map_or(0, |m| u64::from(m.0) + 1))
-                        .collect();
-                    w.record(3, &r);
+                    let ops = ops.iter().map(|o| o.map_or(0, |m| u64::from(m.0) + 1));
+                    w.record_with_tail(3, &[], ops);
                 }
             }
         }
         for (name, nodes) in &self.named {
-            w.record(4, &chars(name));
-            let r: Vec<u64> = nodes.iter().map(|m| u64::from(m.0)).collect();
-            w.record(10, &r);
+            w.record_with_tail(4, &[], name.bytes().map(u64::from));
+            w.record_with_tail(10, &[], nodes.iter().map(|m| u64::from(m.0)));
         }
         w.exit();
         // The metadata kinds an LLVM 3.7 module declares, as DXC writes them.
@@ -931,18 +972,14 @@ impl Module {
         .into_iter()
         .enumerate()
         {
-            let mut r = vec![id as u64];
-            r.extend(chars(kind));
-            w.record(6, &r);
+            w.record_with_tail(6, &[id as u64], kind.bytes().map(u64::from));
         }
         w.exit();
 
         w.enter(VALUE_SYMTAB_BLOCK, 4);
         let names = self.globals.iter().map(|g| &g.name);
         for (i, name) in names.chain(self.funcs.iter().map(|f| &f.name)).enumerate() {
-            let mut r = vec![i as u64];
-            r.extend(chars(name));
-            w.record(1, &r);
+            w.record_with_tail(1, &[i as u64], name.bytes().map(u64::from));
         }
         w.exit();
 
@@ -1072,10 +1109,6 @@ fn successors(term: Option<Term>) -> Succs {
     }
 }
 
-fn chars(s: &str) -> Vec<u64> {
-    s.bytes().map(u64::from).collect()
-}
-
 /// LLVM's signed VBR operand: magnitude shifted left, sign in bit 0.
 fn signed(v: i64) -> u64 {
     if v >= 0 {
@@ -1152,11 +1185,16 @@ impl Writer {
 
     /// An unabbreviated record.
     fn record(&mut self, code: u64, ops: &[u64]) {
+        self.record_with_tail(code, ops, std::iter::empty());
+    }
+
+    /// An unabbreviated record with generated operands after its prefix.
+    fn record_with_tail(&mut self, code: u64, prefix: &[u64], tail: impl ExactSizeIterator<Item = u64>) {
         self.emit(3, self.width());
         self.vbr(code, 6);
-        self.vbr(ops.len() as u64, 6);
-        for &o in ops {
-            self.vbr(o, 6);
+        self.vbr((prefix.len() + tail.len()) as u64, 6);
+        for operand in prefix.iter().copied().chain(tail) {
+            self.vbr(operand, 6);
         }
     }
 
@@ -1169,6 +1207,32 @@ impl Writer {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn dx_op_reuses_the_first_declaration_and_interns_requested_types() {
+        for suffix in ["test.i32".to_owned(), "é".repeat(29), "é".repeat(29) + "x"] {
+            let mut module = Module::default();
+            let int = module.int(32);
+            let float = module.float();
+            let arg = module.i32(1);
+            let first_type = module.func_ty(int, vec![int, int]);
+            module.function(&suffix, first_type, None, false);
+            let name = format!("dx.op.{suffix}");
+            let first = module.function(&name, first_type, Some(Attr::ReadNone), true);
+            let V::Func(index) = first else { unreachable!() };
+            let first_pointer = TypeDef::Ptr(first_type, 0);
+
+            assert_eq!(module.dx_op(&suffix, float, int, &[arg], Attr::NoUnwind), first);
+            let other_type = Ty(module.type_ids[&TypeDef::Func(float, vec![int, int])]);
+            assert!(module.type_ids.contains_key(&TypeDef::Ptr(other_type, 0)));
+            assert!(!module.type_ids.contains_key(&first_pointer));
+
+            assert_eq!(module.dx_op(&suffix, int, int, &[arg], Attr::NoUnwind), first);
+            assert_eq!(module.type_of(first), Ty(module.type_ids[&first_pointer]));
+            let declared = &module.funcs[index as usize];
+            assert_eq!((&declared.name, declared.ty, declared.attr, declared.body), (&name, first_type, Some(Attr::ReadNone), true));
+        }
+    }
 
     #[test]
     fn vbr_and_blocks() {
