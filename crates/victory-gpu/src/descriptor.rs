@@ -170,9 +170,9 @@ impl Heap {
 
     /// The descriptor index of `handle` in this heap, if it lies in it.
     pub(crate) fn index(&self, handle: u64) -> Option<u32> {
-        let step = u64::from(increment(self.desc.kind)?);
+        let shift = *INDEX_SHIFTS.get(self.desc.kind as usize)?;
         let at = handle.checked_sub(self.start)?;
-        let index = at / step;
+        let index = at >> shift;
         (index < u64::from(self.desc.count)).then_some(index as u32)
     }
 }
@@ -995,8 +995,20 @@ impl Drop for Heap {
 
 /// Bytes per descriptor, by heap type (views, samplers, render targets,
 /// depth).
+const STRIDES: [u32; 4] = [32, 16, 128, 128];
+const INDEX_SHIFTS: [u8; STRIDES.len()] = {
+    let mut shifts = [0; STRIDES.len()];
+    let mut i = 0;
+    while i < STRIDES.len() {
+        assert!(STRIDES[i].is_power_of_two());
+        shifts[i] = STRIDES[i].trailing_zeros() as u8;
+        i += 1;
+    }
+    shifts
+};
+
 fn increment(kind: u32) -> Option<u32> {
-    [32, 16, 128, 128].get(kind as usize).copied()
+    STRIDES.get(kind as usize).copied()
 }
 
 /// Device method.
@@ -2295,6 +2307,25 @@ mod tests {
         assert_eq!(increment_size(null, 9), 0);
         let bad = HeapDesc { kind: 9, ..desc };
         assert_eq!(create(bad, none, &mut h), E_INVALIDARG);
+    }
+
+    #[test]
+    fn heap_indices_include_interior_bytes_and_exclude_the_end() {
+        for (kind, stride) in [(0, 32u64), (1, 16), (2, 128), (3, 128)] {
+            let desc = HeapDesc { kind, count: 2, flags: 0, nodes: 0 };
+            let mut h = std::ptr::null();
+            assert_eq!(create(desc, Placement { address: 0, size: 0 }, &mut h), S_OK);
+            let heap = heap(h);
+            let start = heap.start;
+            assert_eq!(heap.index(start - 1), None);
+            assert_eq!(heap.index(start), Some(0));
+            assert_eq!(heap.index(start + stride - 1), Some(0));
+            assert_eq!(heap.index(start + stride), Some(1));
+            assert_eq!(heap.index(start + 2 * stride - 1), Some(1));
+            assert_eq!(heap.index(start + 2 * stride), None);
+            assert_eq!(heap.index(start + (1u64 << 32) * stride), None);
+            slot::<extern "system" fn(This) -> u32>(h, 0x10)(h);
+        }
     }
 
     /// A descriptor copied into a placed heap as bytes is mirrored before
