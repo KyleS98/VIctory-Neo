@@ -415,6 +415,8 @@ pub(crate) struct HostPipeline {
     pub(crate) root: ID3D12RootSignature,
     /// Vertex, then pixel stage, or the compute stage.
     pub(crate) stages: Vec<Stage>,
+    /// At least one bound shader has a known decoration-bake program.
+    pub(crate) known_bake: bool,
     /// The vertex buffer slots it reads (bit per slot).
     pub(crate) slots: u32,
     pub(crate) inputs: Vec<Input>,
@@ -626,6 +628,7 @@ impl HostPipeline {
                 return None;
             }
         };
+        let known_bake = bound.iter().any(|stage| crate::draw::bake_shader(&stage.shader));
         // Not from the library if it has static samplers (their places in the
         // driver's table differ between runs: `library::with_static_samplers`).
         let _samplers = super::library::with_static_samplers(!samplers.is_empty());
@@ -669,6 +672,7 @@ impl HostPipeline {
                 pso,
                 root,
                 stages: bound,
+                known_bake,
                 name: format!("{shaders:?}"),
                 slots: 0,
                 inputs: Vec::new(),
@@ -773,6 +777,7 @@ impl HostPipeline {
                 pso,
                 root,
                 stages: bound,
+                known_bake,
                 name: format!("{shaders:?}"),
                 slots: 0,
                 inputs: Vec::new(),
@@ -889,6 +894,7 @@ impl HostPipeline {
             pso,
             root,
             stages: bound,
+            known_bake,
             name: format!("{shaders:?}"),
             slots: g.slots(),
             inputs: g.elements(),

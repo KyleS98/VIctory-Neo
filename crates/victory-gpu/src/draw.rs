@@ -394,7 +394,7 @@ pub(crate) const BAKE_PIXEL_SHADERS: [&str; 7] = [
 const BAKE_GEOMETRY_SHADERS: [&str; 2] = ["089d6271be6650ef", "d4111a6e6ea49d91"];
 
 /// Whether `shader` is a program of the title's decoration bake.
-fn bake_shader(shader: &crate::pipeline::Shader) -> bool {
+pub(crate) fn bake_shader(shader: &crate::pipeline::Shader) -> bool {
     let h = shader.hash.as_str();
     BAKE_PIXEL_SHADERS.contains(&h) || BAKE_GEOMETRY_SHADERS.contains(&h)
 }
@@ -3075,7 +3075,7 @@ impl State {
     /// (`>= 512x512`) so unseen NPC/head/clothing shader permutations never
     /// bake `neutral()` or `null` stand-ins into permanent ped textures.
     fn is_bake_draw(&self, p: &HostPipeline) -> bool {
-        if p.stages.iter().any(|s| bake_shader(&s.shader)) {
+        if p.known_bake {
             return true;
         }
         self.depth == 0
