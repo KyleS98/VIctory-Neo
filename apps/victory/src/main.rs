@@ -467,6 +467,22 @@ fn main() -> Result<()> {
         }
         return done;
     }
+    // A preload run on its own translates as the game's starts do: `play`'s defaults for the
+    // switches in a translation's key, where the environment does not set them.
+    #[cfg(windows)]
+    if matches!(cli.command, Command::Preload { .. } | Command::Shaders { .. }) {
+        let defaults = play::key_defaults();
+        // SAFETY: before anything else is set up: no other thread of ours runs yet.
+        unsafe {
+            for (k, v) in &defaults {
+                std::env::set_var(k, v);
+            }
+        }
+        if !defaults.is_empty() {
+            let line: Vec<String> = defaults.iter().map(|(k, v)| format!("{k}={v}")).collect();
+            println!("Translating with the settings the game starts with: {}", line.join(" "));
+        }
+    }
     victory_core::logging::init("info");
     match cli.command {
         Command::Inspect {

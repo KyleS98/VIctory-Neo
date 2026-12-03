@@ -35,6 +35,7 @@ pub use victory_gpu::dxr;
 #[cfg(windows)]
 pub use victory_gpu::streamline;
 pub use victory_gpu::save_share;
+pub use victory_gpu::shader_cache::key_switches;
 #[cfg(windows)]
 pub use victory_gpu::commit;
 #[cfg(windows)]

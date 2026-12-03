@@ -324,6 +324,19 @@ pub(crate) fn explain_preload() {
     println!();
 }
 
+/// For `victory preload` and `victory shaders` run on their own (from a start of `play` its
+/// settings are in the environment already): `play`'s defaults for the switches that are part
+/// of a translation's key ([`victory_hle::key_switches`]), where the environment does not set
+/// them. Without them a preload translated every shader, and made every pipeline, under a key
+/// the game's starts never ask for: on 3 December a full preload into an empty cache made all
+/// 88,610 pipelines, and the start after it found none of its 3,291 shaders there and
+/// translated them again (`VICTORY_BVH_MISS`, `VICTORY_NAN_SCRUB` and `VICTORY_EARLY_DEPTH`
+/// are among `play`'s defaults).
+pub(crate) fn key_defaults() -> Vec<(&'static str, &'static str)> {
+    let keyed: Vec<&str> = victory_hle::key_switches().collect();
+    SETTINGS.iter().copied().filter(|(k, _)| keyed.contains(k) && std::env::var_os(k).is_none()).collect()
+}
+
 /// Runs `victory preload` over the title's folder with this start's settings
 /// (the translations depend on them), then lets the start go on, whatever came of it.
 pub(crate) fn preload(exe: &Path) {
@@ -1415,6 +1428,25 @@ mod tests {
             ram_mb: Some(0),
             more: Vec::new(),
             preload: false,
+        }
+    }
+
+    #[test]
+    fn a_preload_on_its_own_takes_plays_defaults_for_the_translation_key_only() {
+        let set = key_defaults();
+        for name in ["VICTORY_BVH_MISS", "VICTORY_NAN_SCRUB", "VICTORY_EARLY_DEPTH"] {
+            // (Unless the environment the tests run in sets it.)
+            if std::env::var_os(name).is_none() {
+                assert!(set.iter().any(|&(k, v)| k == name && v == "1"), "{name}: {set:?}");
+            }
+        }
+        // Every one is a default of `play` and in the key; switches of the run itself stay unset.
+        let keyed: Vec<&str> = victory_hle::key_switches().collect();
+        for (k, v) in &set {
+            assert!(keyed.contains(k) && SETTINGS.contains(&(k, v)), "{k}");
+        }
+        for name in ["VICTORY_THIN", "VICTORY_PIPELINE_BOOK", "VICTORY_OWN_CPUS"] {
+            assert!(!set.iter().any(|&(k, _)| k == name), "{name}");
         }
     }
 
