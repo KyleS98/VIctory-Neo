@@ -1871,3 +1871,22 @@ profiler, and A/B switches that flip while the game runs.
     ran at 36.6.
     **The first start after this update translates every shader again: run
     the preload once more.**
+
+59. **A folded program reads the joins of its lane masks** (held for the next
+    update that needs a preload; upstream's b8f365ad by Peter Großmann, as
+    Kajcsi fitted it to this tree in
+    [pull request 52](https://github.com/KyleS98/VIctory-Neo/pull/52)). In a
+    folded program a lane mask joined from two paths and read after the join
+    was never marked as read, so its value was not carried there; in
+    Kajcsi's measurement a loop counter that hung on it never moved, and the
+    folded light atlas ran every small wave to the loop's limit, 60 to 80 ms
+    of the card a dispatch (that program no longer folds: item 58). Thirteen
+    translations change: the character shadow masks
+    (`shadowmask:CS_GenerateShadowMasks` and its hair and ray-traced forms),
+    four of the volumetric light's programs, the two
+    `scattering_transmittance_system` gathers and two particle updates. In
+    the cell here (RTX 3090 Ti, 2560x1440): 37.1 and 37.0 frames a second
+    against 37.2 and 34.7 (that run reached the world late), the walk 30.7
+    against 31.2; the picture by numbers within the runs' own differences,
+    the hair whole, the wall clean, and a still frame of each the same to the
+    eye. No gain here: the cell's shadow masks are not the card's limit.

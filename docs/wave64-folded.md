@@ -16,6 +16,10 @@ folded programs past 128 console VGPRs: four of `water_shading`'s
 `scattering_transmittance_system` gathers (193 and 216) and one of 139. They
 stay folded until each is measured; two of them, `_Tiled_LocalLights` (156) and
 the plain one (165), are made in the cell and the walk.
+Measured on 3 December: the volumetric light's two tiled programs in their
+exact wave-wide form instead of folded (`VICTORY_WAVE_FOLDED_SKIP=lightAtlas,TransmissionVolumetrics_Tiled`),
+at 4K in the cell, where the card is the limit: 30.3 and 30.0 frames a second
+against 30.4 and 30.3 folded. No gain there, so they stay folded.
 
 ## Why
 
