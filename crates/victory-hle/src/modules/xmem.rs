@@ -790,17 +790,14 @@ impl Shown {
         }
     }
 
-    /// Where the title sees the page at `slice`: addresses and bytes.
-    fn at(&self, slice: &Slice) -> Vec<(usize, usize)> {
+    /// The start of each view's mapping of this page.
+    fn addresses(&self, slice: &Slice) -> impl Iterator<Item = usize> {
         let section = Arc::as_ptr(&slice.section) as usize;
-        let mut out: Vec<(usize, usize)> =
-            self.pages.get(&(section, slice.index)).into_iter().flatten().map(|&at| (at, PAGE)).collect();
-        for &(base, len, of, index) in &self.long {
-            if of == section && (index..index + len / PAGE).contains(&slice.index) {
-                out.push((base + (slice.index - index) * PAGE, PAGE));
-            }
-        }
-        out
+        let page = slice.index;
+        let short = self.pages.get(&(section, page)).into_iter().flatten().copied();
+        short.chain(self.long.iter().filter_map(move |&(base, len, of, first)| {
+            (of == section && (first..first + len / PAGE).contains(&page)).then(|| base + (page - first) * PAGE)
+        }))
     }
 }
 
@@ -1063,8 +1060,10 @@ pub(crate) fn pages_shown(pages: &[usize], offset: usize, len: usize) -> Vec<(us
         let table = page_table();
         numbers.iter().filter_map(|n| table.pages.get(n)).cloned().collect()
     };
-    let shown = SHOWN.read().unwrap_or_else(|e| e.into_inner());
-    let mut at: Vec<(usize, usize)> = slices.iter().flat_map(|slice| shown.at(slice)).collect();
+    let mut at: Vec<_> = {
+        let shown = SHOWN.read().unwrap_or_else(|e| e.into_inner());
+        slices.iter().flat_map(|slice| shown.addresses(slice)).map(|at| (at, PAGE)).collect()
+    };
     at.sort_unstable();
     at
 }
@@ -1172,7 +1171,7 @@ pub(crate) fn shown_at(pages: &[usize], offset: usize, len: usize) -> Vec<(usize
             // The bytes of this page that the write covers.
             let lo = if i == 0 { offset % PAGE } else { 0 };
             let hi = (end - (first + i) * PAGE).min(PAGE);
-            pieces.extend(shown.at(slice).into_iter().map(|(at, _)| (at + lo, hi - lo)));
+            pieces.extend(shown.addresses(slice).map(|at| (at + lo, hi - lo)));
         }
     }
     pieces.sort_unstable();
@@ -4048,6 +4047,17 @@ mod tests {
         assert_eq!(
             shown_at(&pages, PAGE + 1, PAGE),
             sorted(vec![(a + PAGE + 1, PAGE), (second + 1, PAGE)])
+        );
+        // An unknown page between repeated page numbers still occupies its slot.
+        // The write clips both aliases, while the trace lists each whole page twice.
+        let repeated = [pages[1], 0, pages[1]];
+        assert_eq!(
+            shown_at(&repeated, PAGE - 2, PAGE + 5),
+            sorted(vec![(a + 2 * PAGE - 2, 2), (second + PAGE - 2, 2), (a + PAGE, 3), (second, 3)])
+        );
+        assert_eq!(
+            pages_shown(&repeated, PAGE - 2, PAGE + 5),
+            sorted(vec![(a + PAGE, PAGE), (a + PAGE, PAGE), (second, PAGE), (second, PAGE)])
         );
         // A page unmapped in the middle of a view: the rest still shows.
         let middle = (a + PAGE) as *mut c_void;
