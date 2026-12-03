@@ -838,9 +838,11 @@ pub(crate) fn log_removal_context() {
     }
 }
 
-/// Time spent in submissions since the last frame-rate line, in
-/// microseconds: preparing them on the CPU (title memory copies, texture
-/// detiling), then waiting for the GPU.
+/// Time spent in submissions since the start, in microseconds: preparing
+/// them on the CPU (title memory copies, texture detiling), then waiting
+/// for the GPU. Never reset: the frame-rate line and the long-frame lines
+/// each take what they need as the difference from their own last sample,
+/// taken at a present.
 static SUBMISSION_US: [std::sync::atomic::AtomicU64; 2] =
     [std::sync::atomic::AtomicU64::new(0), std::sync::atomic::AtomicU64::new(0)];
 
