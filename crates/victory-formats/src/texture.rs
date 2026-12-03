@@ -1153,7 +1153,8 @@ impl Layout {
     ) {
         let n = self.desc.element_bytes as usize;
         let element_log2 = n.trailing_zeros();
-        let bits = self.alignment.trailing_zeros() as usize;
+        let log2 = self.alignment.trailing_zeros();
+        let bits = log2 as usize;
         // x bit i is plain when it alone gives address bit element_log2 + i
         // and appears in no other address bit.
         let plain = |i: u32| {
@@ -1169,21 +1170,36 @@ impl Layout {
                 })
         };
         let run = 1u32 << (0..16).take_while(|&i| plain(i)).count();
-        let tail_x = m.tail.map_or(0, |t| t.x);
+        let [bw, bh, _] = self.block;
+        let (tail_x, tail_y) = (m.tail.map_or(0, |t| t.x), m.tail.map_or(0, |t| t.y));
+
+        // The low address bits are linear under XOR. Compute the x part
+        // once for every run, then combine it with the y and z parts.
+        let count = (m.width + tail_x % run).div_ceil(run);
+        let mut runs = Vec::with_capacity(count as usize);
+        let mut x = 0;
+        while x < m.width {
+            let column = x + tail_x;
+            let len = (run - column % run).min(m.width - x);
+            let block = u64::from(column / bw) << log2;
+            let swizzled = xor_offset(pattern, log2, column, 0, 0);
+            runs.push((block, swizzled, x as usize * n, len as usize * n));
+            x += len;
+        }
+
+        let pitch = u64::from(m.pitch / bw);
         for z in 0..m.depth {
+            let (slice, _) = self.split(first + z);
+            let base = u64::from(slice) * self.slice_size + m.offset;
+            let z_bits = xor_offset(pattern, log2, 0, 0, first + z);
             for y in 0..m.height {
+                let row = y + tail_y;
+                let row_block = base + ((u64::from(row / bh) * pitch) << log2);
+                let row_bits = xor_offset(pattern, log2, 0, row, 0) ^ z_bits;
                 let linear_row = z as usize * depth_pitch + y as usize * row_pitch;
-                let mut x = 0;
-                while x < m.width {
-                    let len = if (x + tail_x).is_multiple_of(run) && x + run <= m.width {
-                        run
-                    } else {
-                        1
-                    };
-                    let tiled = self.xor_address(pattern, m, x, y, first + z) as usize;
-                    let at = linear_row + x as usize * n;
-                    copy_run::<DETILE>(src, dst, tiled, at, len as usize * n);
-                    x += len;
+                for &(column_block, column_bits, linear, len) in &runs {
+                    let tiled = (row_block + column_block + (row_bits ^ column_bits)) as usize;
+                    copy_run::<DETILE>(src, dst, tiled, linear_row + linear, len);
                 }
             }
         }
