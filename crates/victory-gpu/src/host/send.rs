@@ -260,19 +260,37 @@ pub(super) fn take(host: &Host, dirty: &[(std::sync::Arc<Shadow>, Vec<(usize, us
     pass(host)?;
     // Runs of whole words of the copy: only those are pairs. (A byte beside
     // them in a word may be the card's.)
-    let short = |&(a, b): &(usize, usize)| short(a, b - a);
     let mut at = 0u64;
     let mut copies = Vec::with_capacity(dirty.len());
+    let mut work: Vec<(usize, &[(usize, usize)], usize)> = Vec::new();
     let mut total_run_bytes = 0u64;
     let mut total_pair_words = 0u64;
-    for (_, ranges) in dirty {
+    for (shadow, ranges) in dirty {
+        let from = shadow.card_data() as usize;
         let mut runs = Vec::new();
-        for &(a, b) in ranges.iter().filter(|r| !short(r)) {
-            runs.push((a, at, b - a));
-            total_run_bytes += (b - a) as u64;
-            at += ((b - a) as u64).next_multiple_of(16);
+        let mut words = 0usize;
+        let first_chunk = work.len();
+        for chunk in ranges.chunks(RUNS_AT_A_TIME) {
+            let before = words;
+            for &(a, b) in chunk {
+                let len = b - a;
+                if short(a, len) {
+                    words += len / 4;
+                } else {
+                    runs.push((a, at, len));
+                    total_run_bytes += len as u64;
+                    at += (len as u64).next_multiple_of(16);
+                }
+            }
+            if words != before {
+                work.push((from, chunk, before * 8));
+            }
         }
-        let words: usize = ranges.iter().filter(|r| short(r)).map(|r| (r.1 - r.0) / 4).sum();
+        // The pairs follow this resource's last long run. Rebase just its
+        // nonempty chunks from offsets within the pairs to upload offsets.
+        for (_, _, to) in &mut work[first_chunk..] {
+            *to += at as usize;
+        }
         total_pair_words += words as u64;
         copies.push(Copy { runs, pairs: (at, words as u32) });
         at += (words as u64 * 8).next_multiple_of(16);
@@ -282,24 +300,14 @@ pub(super) fn take(host: &Host, dirty: &[(std::sync::Arc<Shadow>, Vec<(usize, us
     }
     let memory = memory(host, at)?;
     let mut moves: Vec<(usize, usize, usize)> = Vec::new();
-    let mut work: Vec<(usize, &[(usize, usize)], usize)> = Vec::new();
-    for ((shadow, ranges), copy) in dirty.iter().zip(&copies) {
+    for ((shadow, _), copy) in dirty.iter().zip(&copies) {
         let from = shadow.card_data() as usize;
         moves.extend(copy.runs.iter().map(|&(a, to, n)| (from + a, memory.data + to as usize, n)));
-        // (80,000 runs of some words a frame: in pieces of work.)
-        let mut to = memory.data + copy.pairs.0 as usize;
-        for ranges in ranges.chunks(RUNS_AT_A_TIME) {
-            let words: usize = ranges.iter().filter(|r| short(r)).map(|r| (r.1 - r.0) / 4).sum();
-            if words > 0 {
-                work.push((from, ranges, to));
-                to += words * 8;
-            }
-        }
     }
     let run_scatter = |i: usize| {
         let (from, ranges, to) = work[i];
-        let mut to = to as *mut [u32; 2];
-        for &(a, b) in ranges.iter().filter(|r| short(r)) {
+        let mut to = (memory.data + to) as *mut [u32; 2];
+        for &(a, b) in ranges.iter().filter(|&&(a, b)| short(a, b - a)) {
             for offset in (a..b).step_by(4) {
                 // SAFETY: inside the copy's mapping (its CPU side, which
                 // the thread that asked, and waits, alone writes in these
