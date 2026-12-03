@@ -1677,7 +1677,9 @@ profiler, and A/B switches that flip while the game runs.
     (cw2_x1, cw2_x2); and in a job whose per-process limit of 34 GiB stood
     in for a PC short of commit, the start asked for 35,840 MB, could not
     get it, and said so with the page file to set. (The first build kept
-    the decision's slow part inline in the windows' ask: 36.0 frames a
-    second twice, the card waiting 1.0 to 1.5 ms a frame where main's runs
-    waited 0.5 to 0.8, and 1.2 in one whose free memory fell to 2.4 GB. That
-    may have been the PC; the slow part is out of line now all the same.)
+    the decision's slow part inline in the windows' ask and ran 36.0 frames
+    a second twice. Three interleaved rounds in one hour showed no
+    difference: main 35.7, 36.6 and 35.8, that first build 35.8, 36.4 and
+    36.3, this one 36.0, 36.0 and 35.8, the submit thread's time a frame
+    overlapping in all three; main alone ran 35.7 to 36.7 that day. The
+    slow part is out of line all the same.)
