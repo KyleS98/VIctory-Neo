@@ -3410,18 +3410,25 @@ fn late_exact() -> bool {
 /// What is left out with it: the look whether the presented frame is black
 /// (diagnostics; it reads the frame back at once). A frame that is saved
 /// or listed is presented the old way. The sweep that lets idle host
-/// objects go runs behind the flights ([`sweep_ahead`]); with
-/// `VICTORY_SWEEP_AHEAD=0`, at each `VICTORY_SWEEP_EVERY_MS` a submission
+/// objects goes on behind the flights only with `VICTORY_SWEEP_AHEAD=1`
+/// ([`sweep_ahead`]); otherwise, at each `VICTORY_SWEEP_EVERY_MS` a submission
 /// settles the flights all the same for it.
 pub(crate) fn late_free_present() -> bool {
     late_stage() > 2
 }
 
 /// The sweep of [`late_free_present`] goes on with flights in the air
-/// (on by default; `VICTORY_SWEEP_AHEAD=0`: off, as before): no settle to
-/// make a moment with nothing in the air for it. (Local, from foxhound
-/// 5050708d: upstream VIctory c202260d, on by default as VIctory-NVIDIA
-/// e90c7c88 has it.)
+/// (`VICTORY_SWEEP_AHEAD=1`; off by default): no settle to make a moment
+/// with nothing in the air for it. (Local, from foxhound 5050708d: upstream
+/// VIctory c202260d; VIctory-NVIDIA e90c7c88 has it on by default.)
+///
+/// Off by default here: on the 8 GB stand-in (an RTX 3090 Ti held to a
+/// 7,127 MB budget, Series S, where the card is at its line and the sweep
+/// comes every 1.5 s), each sweep behind the flights took 31 to 43 ms of the
+/// submitting thread against 0.4 to 2.5 ms plus 10 to 15 ms of settling
+/// before it, and two pairs of runs had 6.8 and 7.4 frames over 50 ms in a
+/// thousand against 3.2 and 4.1, at 38.0 and 37.7 frames a second against
+/// 38.6 and 38.2 (3 December).
 ///
 /// That settle stood the submitting thread until the card had run all it
 /// was given: every 1.5 s while the PC's memory or the card's room is
@@ -3435,7 +3442,7 @@ pub(crate) fn late_free_present() -> bool {
 /// rest.
 fn sweep_ahead() -> bool {
     static ON: OnceLock<bool> = OnceLock::new();
-    *ON.get_or_init(|| std::env::var_os("VICTORY_SWEEP_AHEAD").is_none_or(|v| v != "0"))
+    *ON.get_or_init(|| std::env::var_os("VICTORY_SWEEP_AHEAD").is_some_and(|v| v == "1"))
 }
 
 /// The relay's first stage (`VICTORY_RELAY=1`; off by default; it turns
