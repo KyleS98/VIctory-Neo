@@ -727,17 +727,6 @@ seconds (`docs/neo-changes.md`, item 54).
   picture is exposed for the room.
 - **Hitches** when the title streams a new scene in, and during the first
   launches while shaders are translated and pipelines made (see below).
-- **Some interiors run at 6 to 12 frames a second**: a bar in "Welcome
-  Home", measured by thefrenchwickler on an RTX 4090
-  ([issue 25](https://github.com/KyleS98/VIctory-Neo/issues/25)). One
-  program is the cost, the particles' light atlas
-  (`ptfx_CS_lightAtlas_Sprite`, `2561af9577c47289`): a single dispatch of
-  it held that card for up to 141 ms. With it left out the same room ran at
-  24 to 25:
-  `--set VICTORY_LEAVE_OUT=02384a60fda6f2d0,731a39171b568298,2561af9577c47289`.
-  What that does to lit particles (smoke, dust) is not established; in the
-  prologue's cell it changes neither the frame rate nor the picture. It is
-  not the default until the picture in such a room has been checked.
 - **Rendered frames stop at 60 a second.** The title steps its world at
   least one frame of its own rate, 30, however short the frame was, so above
   30 it ran fast. `victory play` now gives it the rate 60 (as its own code
@@ -796,6 +785,16 @@ What Neo does on top of the tree it is built on, each change measured in the
 game. The full list, with the numbers of each, is in
 [docs/neo-changes.md](docs/neo-changes.md).
 
+- **Bars and clubs full of lit particles** (3 December; upstream's fix, by
+  nyxctura; [issue 25](https://github.com/KyleS98/VIctory-Neo/issues/25)):
+  on cards with 32-lane waves the particles' light atlas held the card for
+  up to 141 ms a dispatch there (6 to 12 frames a second in a bar of
+  "Welcome Home" on an RTX 4090). It now runs at half the registers: in
+  clubs on an RTX 4090 the card's wait fell from 35-75 ms a frame to about
+  1 ms ([pull request 52](https://github.com/KyleS98/VIctory-Neo/pull/52)).
+  If a room is still that slow, say where on issue 25. **The first start
+  after this update translates the shaders again and the driver compiles
+  its pipelines again: run the preload once more.**
 - **The prison cell's load no longer freezes on NVIDIA cards** (1 December):
   the 1 to 38 s stop was the driver checking a 16 GB file of its shader
   cache under its lock; its background work, which opened that file, is off
