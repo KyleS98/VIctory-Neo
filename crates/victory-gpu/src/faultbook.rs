@@ -7,7 +7,7 @@
 //! performance counter, two words, thread, what.
 #![cfg(feature = "diagnostics")]
 
-use std::sync::atomic::{AtomicBool, AtomicU64, Ordering::Relaxed};
+use std::sync::atomic::{AtomicUsize, Ordering::Relaxed};
 use std::sync::{Mutex, OnceLock};
 
 /// What a record is of.
@@ -54,8 +54,16 @@ struct Record {
     what: u32,
 }
 
-static ON: AtomicBool = AtomicBool::new(false);
-static BOOK: Mutex<Vec<Record>> = Mutex::new(Vec::new());
+// Even phases wait for capture phase / 2. Odd phases admit its notes.
+// The phase advances only while BOOK is locked.
+static PHASE: AtomicUsize = AtomicUsize::new(0);
+
+struct Book {
+    records: Vec<Record>,
+    remaining: u32,
+}
+
+static BOOK: Mutex<Book> = Mutex::new(Book { records: Vec::new(), remaining: 0 });
 
 fn ticks() -> i64 {
     let mut t = 0;
@@ -64,28 +72,29 @@ fn ticks() -> i64 {
     t
 }
 
-/// Whether records are kept now.
-pub(crate) fn on() -> bool {
-    ON.load(Relaxed)
+fn record(what: What, a: usize, b: usize, c: u64) -> Record {
+    // SAFETY: a question about this thread.
+    let thread = unsafe { windows_sys::Win32::System::Threading::GetCurrentThreadId() };
+    Record { at: ticks(), a: a as u64, b: b as u64, c, thread, what: what as u32 }
 }
 
 pub(crate) fn note(what: What, a: usize, b: usize, c: u64) {
-    if !on() {
+    let phase = PHASE.load(Relaxed);
+    if phase % 2 == 0 {
         return;
     }
-    // SAFETY: a question about this thread.
-    let thread = unsafe { windows_sys::Win32::System::Threading::GetCurrentThreadId() };
-    let record = Record { at: ticks(), a: a as u64, b: b as u64, c, thread, what: what as u32 };
-    BOOK.lock().unwrap_or_else(|e| e.into_inner()).push(record);
+    let record = record(what, a, b, c);
+    let mut book = BOOK.lock().unwrap_or_else(|e| e.into_inner());
+    if PHASE.load(Relaxed) == phase {
+        book.records.push(record);
+    }
 }
 
 /// A frame ended.
 pub(crate) fn frame() {
-    const FRAMES: u64 = 40;
+    const FRAMES: u32 = 40;
     static SETTINGS: OnceLock<Option<(String, Vec<u64>)>> = OnceLock::new();
     static BEGAN: OnceLock<std::time::Instant> = OnceLock::new();
-    static LEFT: AtomicU64 = AtomicU64::new(0);
-    static MADE: AtomicU64 = AtomicU64::new(0);
     let began = *BEGAN.get_or_init(std::time::Instant::now);
     let Some((file, times)) = SETTINGS.get_or_init(|| {
         let file = std::env::var("VICTORY_FAULT_BOOK").ok().filter(|f| !f.is_empty())?;
@@ -94,24 +103,41 @@ pub(crate) fn frame() {
     }) else {
         return;
     };
-    note(What::Frame, crate::frame::current() as usize, 0, 0);
-    if on() {
-        if LEFT.fetch_sub(1, Relaxed) > 1 {
-            return;
-        }
-        ON.store(false, Relaxed);
-        let records = std::mem::take(&mut *BOOK.lock().unwrap_or_else(|e| e.into_inner()));
-        let file = format!("{file}.{}.bin", MADE.fetch_add(1, Relaxed));
-        std::thread::spawn(move || {
-            // SAFETY: plain data, every byte of it written.
-            let bytes = unsafe { std::slice::from_raw_parts(records.as_ptr().cast::<u8>(), size_of_val(&records[..])) };
-            match std::fs::write(&file, bytes) {
-                Ok(()) => tracing::info!(file, records = records.len(), "book of faults written"),
-                Err(e) => tracing::warn!(file, %e, "book of faults not written"),
-            }
-        });
-    } else if times.get(MADE.load(Relaxed) as usize).is_some_and(|&t| began.elapsed().as_secs() >= t) {
-        LEFT.store(FRAMES, Relaxed);
-        ON.store(true, Relaxed);
+    let phase = PHASE.load(Relaxed);
+    let index = phase / 2;
+    let frame = if phase % 2 == 1 {
+        Some(crate::frame::current())
+    } else if times.get(index).is_some_and(|&time| began.elapsed().as_secs() >= time) {
+        None
+    } else {
+        return;
+    };
+    let mut book = BOOK.lock().unwrap_or_else(|e| e.into_inner());
+    if PHASE.load(Relaxed) != phase {
+        return;
     }
+    let Some(frame) = frame else {
+        book.remaining = FRAMES;
+        PHASE.store(phase + 1, Relaxed);
+        return;
+    };
+    // Sample and append frame markers in the order they commit.
+    book.records.push(record(What::Frame, frame as usize, 0, 0));
+    book.remaining -= 1;
+    if book.remaining != 0 {
+        return;
+    }
+    let records = std::mem::take(&mut book.records);
+    PHASE.store(phase + 1, Relaxed);
+    drop(book);
+
+    let file = format!("{file}.{index}.bin");
+    std::thread::spawn(move || {
+        // SAFETY: plain data, every byte of it written.
+        let bytes = unsafe { std::slice::from_raw_parts(records.as_ptr().cast::<u8>(), size_of_val(&records[..])) };
+        match std::fs::write(&file, bytes) {
+            Ok(()) => tracing::info!(file, records = records.len(), "book of faults written"),
+            Err(e) => tracing::warn!(file, %e, "book of faults not written"),
+        }
+    });
 }
