@@ -20,6 +20,7 @@
 
 use std::collections::{HashMap, HashSet};
 use std::ffi::CString;
+use std::fs::File;
 use std::io::{Read, Seek, SeekFrom, Write};
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, OnceLock};
@@ -294,6 +295,42 @@ fn prepare_selected_meshes(dir: &Path, selected: &[String]) {
     super::live_mesh::install(items);
 }
 
+/// Index complete requested frames on a freshly opened file, up to its length at open.
+fn selected_pipelines(file: &mut File, end: u64, which: &[usize]) -> HashMap<usize, (u64, u32)> {
+    let mut wanted = which.to_vec();
+    wanted.sort_unstable();
+    wanted.dedup();
+    let mut wanted = wanted.into_iter();
+    let mut spans = HashMap::new();
+    let Some(mut next) = wanted.next() else { return spans };
+    let mut reader = std::io::BufReader::with_capacity(64 * 1024, file);
+    let mut at = 0;
+    for n in 0.. {
+        let mut head = [0; 4];
+        if end - at < 4 || reader.read_exact(&mut head).is_err() {
+            break;
+        }
+        at += 4;
+        let size = u32::from_le_bytes(head);
+        if u64::from(size) > end - at {
+            break;
+        }
+        if n == next {
+            spans.insert(n, (at, size));
+            let Some(later) = wanted.next() else { break };
+            next = later;
+        }
+        if reader.seek_relative(i64::from(size)).is_err() { break; }
+        at += u64::from(size);
+    }
+    spans
+}
+
+// parse reads a key, two tag/count bytes, and up to 255 stage/hash pairs.
+// GraphicsState::get reads a bounds byte, two floats, 120 words from numbers!,
+// and an input count. Each input has a u8-length name and six words.
+const MAX_PARSE_BYTES: usize = 18 + 255 * 33 + 1 + 8 + 120 * 4 + 1 + 255 * (1 + 255 + 24);
+
 fn make_with(
     dir: &Path,
     which: &[usize],
@@ -306,13 +343,10 @@ fn make_with(
         places.insert(hash, (stage, at, len));
     });
     let Ok(mut file) = std::fs::File::open(dir.join(SHADERS)) else { return };
-    let wanted: HashSet<usize> = which.iter().copied().collect();
-    let mut entries = HashMap::new();
-    walk_pipelines(dir, |n, bytes| {
-        if wanted.contains(&n) {
-            entries.insert(n, bytes.to_vec());
-        }
-    });
+    let Ok(mut pipelines) = File::open(dir.join(PIPELINES)) else { return };
+    let Ok(metadata) = pipelines.metadata() else { return };
+    let spans = selected_pipelines(&mut pipelines, metadata.len(), which);
+    let mut entry = Vec::new();
     let mut read = |hash: &[u8; 32]| {
         let &(_, at, len) = places.get(hash)?;
         let mut bytes = vec![0; len as usize];
@@ -321,10 +355,15 @@ fn make_with(
         Some(bytes)
     };
     for n in which {
-        let Some(entry) = entries.get(n) else { continue };
+        let Some(&(at, len)) = spans.get(n) else { continue };
+        // Trailing bytes are ignored by parse, even in a complete oversized frame.
+        entry.resize((len as usize).min(MAX_PARSE_BYTES), 0);
+        let loaded = pipelines.seek(SeekFrom::Start(at))
+            .and_then(|_| pipelines.read_exact(&mut entry)).is_ok();
         each(*n, None);
         let began = std::time::Instant::now();
-        let made = parse(entry, &mut read).is_some_and(|(shaders, g)| make(*n, &shaders, g.as_deref()));
+        let made = loaded
+            && parse(&entry, &mut read).is_some_and(|(shaders, g)| make(*n, &shaders, g.as_deref()));
         each(*n, Some((began.elapsed().as_secs_f64() * 1e3, made)));
     }
 }
@@ -500,6 +539,48 @@ impl GraphicsState {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn preload_reads_the_largest_decodable_layout() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut shaders = vec![0; 33]; // vertex, hash all zero
+        shaders.extend(1u32.to_le_bytes());
+        shaders.push(42);
+        std::fs::write(dir.path().join(SHADERS), shaders).unwrap();
+
+        let mut entry = vec![0; 16];
+        entry.push(u8::MAX);
+        entry.resize(entry.len() + 255 * 33, 0);
+        entry.push(1);
+        let mut g = GraphicsState {
+            names: vec![CString::new(vec![b'x'; 255]).unwrap(); 255],
+            inputs: vec![D3D12_INPUT_ELEMENT_DESC::default(); 255],
+            ..Default::default()
+        };
+        g.inputs[254].InstanceDataStepRate = 123;
+        g.put(&mut entry);
+        assert_eq!(entry.len(), MAX_PARSE_BYTES);
+        entry.push(42); // A longer frame can still have a valid prefix.
+        let mut file = File::create(dir.path().join(PIPELINES)).unwrap();
+        file.write_all(&(entry.len() as u32).to_le_bytes()).unwrap();
+        file.write_all(&entry).unwrap();
+        drop(file);
+
+        let mut events = Vec::new();
+        make_with(
+            dir.path(),
+            &[1, 0, 0],
+            |n, result| events.push((n, result.map(|(_, ok)| ok))),
+            |_, shaders, g| {
+                assert_eq!(shaders.len(), 255);
+                let g = g.unwrap();
+                assert_eq!(g.names[254].as_bytes(), [b'x'; 255]);
+                assert_eq!(g.inputs[254].InstanceDataStepRate, 123);
+                true
+            },
+        );
+        assert_eq!(events, [(0, None), (0, Some(true)), (0, None), (0, Some(true))]);
+    }
 
     #[test]
     fn a_state_comes_back_as_it_was() {
