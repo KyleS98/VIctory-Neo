@@ -16,6 +16,13 @@ folded programs past 128 console VGPRs: four of `water_shading`'s
 `scattering_transmittance_system` gathers (193 and 216) and one of 139. They
 stay folded until each is measured; two of them, `_Tiled_LocalLights` (156) and
 the plain one (165), are made in the cell and the walk.
+Upstream's order for the fold (5c262d7b and 05d1c564, trustno1-coder: fold only where the
+plain exact forms and the half-wave idiom do not take a program) was measured on 3
+December and not taken: it changes 138 of the title's translations, kept the hair whole,
+and in the cell ran 36.1 and 36.7 frames a second at 2560x1440 against 35.6 and 36.6, but
+30.1 and 30.1 at 4K with 108 and 107 frames over 50 ms against 30.4 and 30.3 with 82 and
+84, where the card is the limit. It stays on the branch `fix/fold-order`.
+
 Measured on 3 December: the volumetric light's two tiled programs in their
 exact wave-wide form instead of folded (`VICTORY_WAVE_FOLDED_SKIP=lightAtlas,TransmissionVolumetrics_Tiled`),
 at 4K in the cell, where the card is the limit: 30.3 and 30.0 frames a second

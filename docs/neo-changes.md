@@ -1872,8 +1872,8 @@ profiler, and A/B switches that flip while the game runs.
     **The first start after this update translates every shader again: run
     the preload once more.**
 
-59. **A folded program reads the joins of its lane masks** (held for the next
-    update that needs a preload; upstream's b8f365ad by Peter Großmann, as
+59. **A folded program reads the joins of its lane masks** (3 December, in the
+    evening's update with item 60; a new preload; upstream's b8f365ad by Peter Großmann, as
     Kajcsi fitted it to this tree in
     [pull request 52](https://github.com/KyleS98/VIctory-Neo/pull/52)). In a
     folded program a lane mask joined from two paths and read after the join
@@ -1890,3 +1890,39 @@ profiler, and A/B switches that flip while the game runs.
     against 31.2; the picture by numbers within the runs' own differences,
     the hair whole, the wall clean, and a still frame of each the same to the
     eye. No gain here: the cell's shadow masks are not the card's limit.
+
+60. **The outside batch's last pull requests, measured** (3 December, evening;
+    a new preload with item 59). In the cell on an RTX 3090 Ti, each against
+    its own off switch or the build without it, runs interleaved:
+    - **Pull requests 69, 130, 88 and 64** (avt0m4t): the frame meter counts
+      only the presents Windows accepted; the descriptor heaps are bound from
+      an array, not a vector; only the checked part of the texture recheck
+      list is kept; a shader several threads ask for at once is translated
+      once. 36.8 and 36.8 frames a second against 37.0 and 37.0, inside the
+      day's spread; from an empty shader cache the world was there at 57 s
+      against 79 s (one pair).
+    - **Pull request 52** (Kajcsi): a draw no longer waits for a pipeline the
+      driver has to compile, nor behind busy workers
+      (`VICTORY_PIPELINE_WAIT_COMPILES=1` and `VICTORY_PIPELINE_WAIT_FREE=0`
+      wait as before); `victory warm --waited`; movie plane fills read
+      without the remapping lock (`VICTORY_PLANE_NO_WAIT=0`: they wait); the
+      submitting thread gets a core of its own on processors of one kind
+      (`play` keeps it off: `VICTORY_SUBMIT_CORE`). From an empty shader cache
+      the first minute of the world was the same either way (9 and 10 frames
+      over 100 ms against 10 and 6; no pipeline was waiting to be made at any
+      reading, the driver's own cache being warm here), and the loading
+      screens and the cell's lamps were all there. Its sweep behind the
+      flights is in but off unless `VICTORY_SWEEP_AHEAD=1`: on the 8 GB
+      stand-in each such sweep took 31 to 43 ms of the submitting thread
+      against 0.4 to 2.5 ms plus 10 to 15 ms of settling, and frames over 50 ms
+      went from 3.2 and 4.1 to 6.8 and 7.4 in a thousand (an 8-minute run with
+      a sweep every half second lost no card). Not taken: the windows' own
+      line on the card (39.4 against 40.6 frames a second over three pairs on
+      the Series S profile with 3 GB of windows in card memory).
+    - **Pull requests 129, 131, 111 and 107** (avt0m4t): counters kept per list
+      and per kind, and the frame-rate line's words: "on the GPU" is now "ms
+      submitting/settling wall time" (what it always measured), the dropped
+      draws are "direct draws or dispatches" with "pipeline jobs
+      outstanding". Pull request 90 (timeline captures) was left out: it no
+      longer fits the recorder as it is now.
+    - Not taken: upstream's order for the fold (`docs/wave64-folded.md`).
