@@ -11,6 +11,9 @@
 /target/
 /tests/fixtures/*/target/
 
+# Python's bytecode caches (from running the scripts' tests)
+__pycache__/
+
 # Local configuration (contains paths to YOUR files)
 /victory.toml
 
