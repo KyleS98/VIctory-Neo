@@ -171,11 +171,52 @@ struct Last {
     /// first checks, and after the hash found a change the guard had not
     /// seen ([`hot_textures`]). 0: not checked under the guard yet.
     hot_until: u64,
+    /// How many of its turns in a row the hash found a guarded texture as it
+    /// was, the guard having seen no write: its turns come that many times
+    /// doubled ([`hash_every`]).
+    rests: u8,
 }
 
 /// Frames a guarded texture is hashed at every check from its first check,
 /// and after the hash found a change the guard did not see.
 const HOT_FRAMES: u64 = 64;
+
+/// Every how many frames a guarded texture is hashed although its guard saw
+/// no write, at first ([`hash_every`]).
+const HASH_EVERY: u64 = 8;
+
+/// The most turns in a row a guarded texture rests after ([`hash_every`]):
+/// its hash is then taken every `VICTORY_TEXTURE_HASH_MOST` frames (64; a
+/// power of two from 8, which is every eighth frame for every texture, as
+/// before, to 512).
+///
+/// Why: in the prologue's cell 19 to 20 MB of guarded textures were hashed
+/// every frame and none of it had changed, nor had the hash found one change
+/// the guards had not seen in two runs of four minutes (bin sFdiag, 4
+/// December 2026). Read in place that is 0.3 ms a megabyte: 5 ms a frame on
+/// the threads that refresh, and single textures of 3 to 4 ms that the
+/// submitting thread's flushes waited for.
+fn hash_rests_most() -> u8 {
+    static MOST: std::sync::OnceLock<u8> = std::sync::OnceLock::new();
+    *MOST.get_or_init(|| {
+        let frames = std::env::var("VICTORY_TEXTURE_HASH_MOST").ok().and_then(|v| v.trim().parse::<u64>().ok()).unwrap_or(64);
+        rests_for(frames)
+    })
+}
+
+/// The rests after which a texture's turn comes every `frames` frames at
+/// most (8 to 512; rounded down to a power of two).
+fn rests_for(frames: u64) -> u8 {
+    (frames.clamp(HASH_EVERY, 512) / HASH_EVERY).ilog2() as u8
+}
+
+/// Every how many frames the hash of a guarded texture is taken although
+/// its guard saw no write: every eighth, and twice as many after each such
+/// turn that found it as it was (`rests`), up to `most` doublings. A write
+/// the guard sees, or a change it did not see, starts it over.
+fn hash_every(rests: u8, most: u8) -> u64 {
+    HASH_EVERY << rests.min(most)
+}
 
 /// Whether a guarded texture whose memory the hash found changed although
 /// the guard saw no write is hashed at every check for a while
@@ -1779,17 +1820,21 @@ impl Staging {
         static GUARD: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
         // The guard saw no write: a change the hash finds came another way.
         let mut blind = false;
+        // The hash is taken for the texture's turn alone ([`hash_every`]).
+        let mut resting = false;
         if !alone
             && *GUARD.get_or_init(|| std::env::var_os("VICTORY_TEXTURE_GUARD").is_none_or(|v| v != "0"))
             && let Some((now, changed)) = waited(1, || crate::watch::writes_since(start, start + size, true, last.asked))
         {
-            const HASH_EVERY: u64 = 8;
             let unwritten = last.asked != 0 && !changed;
             last.asked = now;
+            if !unwritten {
+                last.rests = 0;
+            }
             let frame = crate::frame::current();
             let turn = frame
                 .wrapping_add((start >> 16) as u64)
-                .is_multiple_of(HASH_EVERY);
+                .is_multiple_of(hash_every(last.rests, hash_rests_most()));
             // A texture starts hot: one written that way from its first
             // frames on changes before the hash has ever caught it.
             if last.hot_until == 0 {
@@ -1800,13 +1845,24 @@ impl Staging {
                 return 0;
             }
             blind = unwritten;
+            resting = unwritten && turn && !hot;
         }
-        // A change the guard did not see: hashed at every check for a while.
+        // A change the guard did not see: hashed at every check for a while,
+        // and its turns come as often as at first.
         let found_blind = |last: &mut Last| {
+            if blind {
+                last.rests = 0;
+            }
             if blind && hot_textures() {
                 last.hot_until = crate::frame::current() + HOT_FRAMES;
                 #[cfg(feature = "diagnostics")]
                 crate::copystat::add(crate::copystat::C::TexHot, 1);
+            }
+        };
+        // Its turn found it as it was: the next turn comes later.
+        let found_same = |last: &mut Last| {
+            if resting {
+                last.rests = last.rests.saturating_add(1).min(hash_rests_most());
             }
         };
         // From here on the texture's memory may be read in place. Held until
@@ -1833,6 +1889,8 @@ impl Staging {
                     last.hash = Some(hash);
                     found_blind(last);
                     self.detile(bytes);
+                } else {
+                    found_same(last);
                 }
                 true
             }) {
@@ -1910,6 +1968,7 @@ impl Staging {
                 #[cfg(feature = "diagnostics")]
                 crate::copystat::add(crate::copystat::C::TexHashed, size as u64);
                 if last.hash == Some(hash) {
+                    found_same(last);
                     return size;
                 }
                 last.hash = Some(hash);
@@ -1927,6 +1986,7 @@ impl Staging {
         #[cfg(feature = "diagnostics")]
         crate::copystat::add(crate::copystat::C::TexHashed, size as u64);
         if last.hash == Some(hash) {
+            found_same(last);
             return size;
         }
         last.hash = Some(hash);
@@ -2836,6 +2896,32 @@ mod prelude_upload_tests {
 
 /// How long this PC's card takes to make the allocations a staged texture needs, for
 /// `cargo test -p victory-gpu allocation_costs -- --ignored --nocapture`.
+#[cfg(test)]
+mod hash_turns {
+    use super::{HASH_EVERY, hash_every, rests_for};
+
+    /// A guarded texture the hash keeps finding as it was is hashed every
+    /// 8, 16, 32 and then 64 frames; never less often than the most asked
+    /// for, and with a most of 8 every eighth frame, as before.
+    #[test]
+    fn a_texture_found_as_it_was_rests_twice_as_long_up_to_the_most() {
+        let most = rests_for(64);
+        assert_eq!(most, 3);
+        assert_eq!((0..6).map(|rests| hash_every(rests, most)).collect::<Vec<_>>(), [8, 16, 32, 64, 64, 64]);
+        assert_eq!(hash_every(u8::MAX, most), 64);
+        let before = rests_for(HASH_EVERY);
+        assert_eq!(before, 0);
+        assert!((0..=u8::MAX).all(|rests| hash_every(rests, before) == HASH_EVERY));
+    }
+
+    /// What the switch says is held to 8 to 512 frames, down to a power of two.
+    #[test]
+    fn the_most_is_a_power_of_two_from_8_to_512() {
+        assert_eq!([0, 1, 8, 9, 16, 63, 64, 100, 512, 100_000].map(rests_for), [0, 0, 0, 0, 1, 2, 3, 3, 6, 6]);
+        assert_eq!(hash_every(6, rests_for(100_000)), 512);
+    }
+}
+
 #[cfg(test)]
 mod allocation_costs {
     use windows::Win32::Graphics::Direct3D12::*;
