@@ -1935,3 +1935,30 @@ profiler, and A/B switches that flip while the game runs.
     39.5 `--s-1440` (38.5), 37.3 `--texture-max 1024` (36.6), 37.0 with the
     memory saver (35.8), the 8 GB and 16 GB stand-ins 37.8 and 39.0 (37.0 to
     38.8), the walk 30.7 (31.7).
+61. **A guarded texture that stays as it is is hashed less often** (4
+    December; no new preload). A texture in view memory is guarded, and was
+    hashed every eighth frame all the same, for a write its guards cannot
+    see. In the prologue's cell that was 19 to 20 MB hashed every frame with
+    none of it changed, in the walk 15 to 23 MB, and in three runs the hash
+    found no change the guards had not seen. Read in place it costs 0.3 ms a
+    megabyte. Each turn that finds a texture as it was now doubles the frames
+    to its next: 8, 16, 32, then 64 (`VICTORY_TEXTURE_HASH_MOST`, a power of
+    two from 8 to 512; 8 is every eighth frame, as before). A write the guard
+    sees starts the texture over, and so does a change it did not see, which
+    keeps it hashed at every check for a while as before
+    (`VICTORY_TEXTURE_HOT`). Measured on an RTX 3090 Ti with a Ryzen 9
+    9950X3D, 2560x1440, DLSS performance, the same exe with the most at 8
+    and at 64, interleaved: texture refreshes 5.3 to 5.6 ms a frame (all
+    threads) against 1.4, the submitting thread 23.6 and 24.9 ms a frame in
+    its submissions against 22.6 and 21.9. In frames a second: the cell on
+    all cores 37.2 and 37.0 against 37.4 and 37.5; on a stand-in for six
+    cores (the process kept to twelve logical processors) 36.1 and 37.1
+    against 37.5 and 37.5, and the walk there 31.4 and 30.2 against 31.5 and
+    32.0. The picture is the same (hair, wall, the brightness grid no further
+    apart than two runs without it). What it costs: a texture that had stayed
+    as it was and is then written in a way no guard sees shows the change up
+    to 64 frames late, once, where it was up to 8. Found with a timeline of
+    the submitting thread's flushes, each of which waits for its longest job,
+    and a sampling profile; on this PC the cell's frame is the title's own
+    threads, so most of what is saved shows only where our threads and the
+    title's share processors.
