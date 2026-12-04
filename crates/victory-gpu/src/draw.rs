@@ -1334,10 +1334,17 @@ fn dropped(pipeline: usize) {
 }
 
 /// Dispatches run on the host so far.
-static DISPATCHED: AtomicU64 = AtomicU64::new(0);
+#[repr(align(64))]
+struct DispatchCount(AtomicU64);
+
+// Direct and indirect recordings can update their counts on different
+// threads. Put the counts on separate cache lines and sum them for the log.
+static DIRECT_DISPATCHES: DispatchCount = DispatchCount(AtomicU64::new(0));
+static INDIRECT_DISPATCHES: DispatchCount = DispatchCount(AtomicU64::new(0));
 
 pub(crate) fn dispatched() -> u64 {
-    DISPATCHED.load(Ordering::Relaxed)
+    DIRECT_DISPATCHES.0.load(Ordering::Relaxed)
+        .wrapping_add(INDIRECT_DISPATCHES.0.load(Ordering::Relaxed))
 }
 
 /// What a render target or depth view of the host is made from: the host
@@ -2370,18 +2377,21 @@ impl State {
             if sampler_heap.is_none() {
                 sampler_heap = crate::host::host().and_then(|h| h.fallback_sampler_heap().cloned());
             }
-            let mut heaps: Vec<Option<ID3D12DescriptorHeap>> = Vec::with_capacity(2);
+            let mut heaps: [Option<ID3D12DescriptorHeap>; 2] = [None, None];
+            let mut n_heaps = 0;
             if let Some(h) = view_heap {
                 list.keep(&h);
-                heaps.push(Some(h));
+                heaps[n_heaps] = Some(h);
+                n_heaps += 1;
             }
             if let Some(h) = sampler_heap {
                 list.keep(&h);
-                heaps.push(Some(h));
+                heaps[n_heaps] = Some(h);
+                n_heaps += 1;
             }
-            if !heaps.is_empty() {
+            if n_heaps > 0 {
                 // SAFETY: an open list and shader-visible heaps.
-                unsafe { l.SetDescriptorHeaps(&heaps) };
+                unsafe { l.SetDescriptorHeaps(&heaps[..n_heaps]) };
             }
             self.host_heaps = self.heaps;
             self.host_heaps_set = true;
@@ -3620,20 +3630,30 @@ impl State {
         }
         let required = PASS_BUDGET.get().is_some_and(|(_, _, bake)| bake);
         // (And what the queue knew of each, `known`: see `Tells`.)
-        let (mut due, mut known, census) =
+        let (mut due, known, census) =
             before(2, || host.texture_slots_due_known(frame, if baking { 1 << 16 } else { 4096 }));
         // (Those that are due later after all that are due.)
         let on_time = due.len();
+        let mut later_known = Vec::new();
         if baking {
             before(2, || {
                 let taken: std::collections::HashSet<u32> = due.iter().map(|&(index, _)| index).collect();
                 static AHEAD: AtomicU64 = AtomicU64::new(u64::MAX);
                 let again = AHEAD.swap(frame, Ordering::Relaxed) == frame;
                 let (ahead, ahead_known, _) = host.texture_slots_due_known(frame + BAKE_AHEAD[usize::from(again)], 1 << 16);
-                for (slot, knew) in ahead.into_iter().zip(ahead_known) {
+                // Keep a separate prefix for the appended slots. A checked slot
+                // due later need not materialize unchecked on-time entries.
+                let prefix = ahead_known.iter().zip(&ahead)
+                    .rposition(|(value, slot)| value.is_some() && !taken.contains(&slot.0))
+                    .map_or(0, |last| last + 1);
+                let kept = ahead[..prefix].iter().filter(|slot| !taken.contains(&slot.0)).count();
+                later_known.reserve_exact(kept);
+                for (pos, slot) in ahead.into_iter().enumerate() {
                     if !taken.contains(&slot.0) {
+                        if pos < prefix {
+                            later_known.push(ahead_known[pos]);
+                        }
                         due.push(slot);
-                        known.push(knew);
                     }
                 }
             });
@@ -3736,7 +3756,12 @@ impl State {
         let mut served = true;
         let mut tells = Tells { host, told: Vec::with_capacity(Tells::BATCH) };
         use crate::descriptor::host::Told;
-        for ((index, write), knew) in due.into_iter().zip(known) {
+        for (pos, (index, write)) in due.into_iter().enumerate() {
+            let knew = if pos < on_time {
+                known.get(pos)
+            } else {
+                later_known.get(pos - on_time)
+            }.copied().flatten();
             let at_time = began.elapsed() > span;
             if at_time || SPENT.load(Ordering::Relaxed) >= bytes_at_most {
                 HEAP_TEXTURE_PASSES[if at_time { 6 } else { 7 }].fetch_add(1, Ordering::Relaxed);
@@ -4312,7 +4337,7 @@ impl State {
         // SAFETY: an open list with everything set.
         unsafe { list.list.Dispatch(x, y, z) };
         self.buffers_written();
-        DISPATCHED.fetch_add(1, Ordering::Relaxed);
+        DIRECT_DISPATCHES.0.fetch_add(1, Ordering::Relaxed);
         if let Some(role) = p.stages.first().and_then(|s| s.shader.ambient)
             && crate::ambient::on()
             && ![x, y, z].contains(&0)
@@ -5909,7 +5934,7 @@ impl State {
             return false;
         };
         if kind == MESH && (mesh_test() == 1 || !mesh_kept(self.pipeline)) {
-            why("mesh draws are switched off (VICTORY_MESH_TEST=skip)");
+            why("mesh draw skipped by VICTORY_MESH_TEST");
             return false;
         }
         // One record without a count: clamped in a batch (`batches`).
@@ -6055,7 +6080,7 @@ impl State {
             }
             joined
         };
-        merge::count(verdict, joined);
+        merge::count(std::ptr::from_ref(list).addr(), verdict, joined);
         if !joined {
             let ran = match kind {
                 DRAW | INDEXED => self.prepare(list, kind == INDEXED),
@@ -6147,7 +6172,7 @@ impl State {
         // the window reads it with no barrier, and the next clamp moves it
         // back (`crate::indirect`).
         if kind == DISPATCH {
-            DISPATCHED.fetch_add(1, Ordering::Relaxed);
+            INDIRECT_DISPATCHES.0.fetch_add(1, Ordering::Relaxed);
         } else {
             DRAWN.fetch_add(1, Ordering::Relaxed);
         }

@@ -434,6 +434,15 @@ pub extern "system" fn SetThreadPriority(thread: *mut c_void, priority: i32) -> 
     static AS_SET: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
     let as_set = *AS_SET.get_or_init(|| std::env::var_os("VICTORY_TITLE_PRIORITIES").is_some_and(|v| v == "0"));
     let priority = if as_set { priority } else { title_priority(priority) };
+    // Once per priority: whether the title runs threads above our helpers
+    // (above normal), which the submitting thread waits for.
+    static SEEN: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
+    if let Ok(bit) = u32::try_from(priority + 15)
+        && bit < 32
+        && SEEN.fetch_or(1 << bit, std::sync::atomic::Ordering::Relaxed) & (1 << bit) == 0
+    {
+        tracing::info!(priority, "the title set a thread's priority to this for the first time");
+    }
     // SAFETY: the title passes a thread handle.
     unsafe { windows_sys::Win32::System::Threading::SetThreadPriority(thread, priority) }
 }
@@ -529,6 +538,11 @@ pub extern "system" fn SetThreadGroupAffinity(thread: *mut c_void, affinity: *co
         }
         TitleCpus::From(first, n) => wanted.mask = moved(wanted.mask, first, n),
         TitleCpus::Even => wanted.mask = spread(wanted.mask),
+    }
+    // Not on the core the submitting thread has to itself, if it has one.
+    #[cfg(windows)]
+    if wanted.group == 0 {
+        wanted.mask = victory_gpu::off_the_submit_core(wanted.mask);
     }
     #[cfg(windows)]
     // SAFETY: the title's thread handle, a record of ours, the title's room for the answer.

@@ -295,6 +295,112 @@ fn carve_core(sets: &[(u32, u8, u8, u8)], group: &[u32]) -> Option<(u32, Vec<u32
     (!others.is_empty()).then_some((primary_id, others))
 }
 
+/// On a processor of one kind of core, eight or more of them (a Core i9-12900K
+/// with its E-cores off, a Ryzen of one die): the last core, for the
+/// submitting thread alone. Its first set's id, all its sets, and the others'.
+///
+/// The title keeps its threads to the console's sixteen processors, here the
+/// first sixteen: on 8 cores of 16 threads every one there is. Beside them
+/// ran our own: the submitting thread, which a frame waits for (it worked
+/// 47.6 ms a frame of 45-48 in run neo5, the card idle behind it 20 ms a
+/// frame), its helpers, the landing, the relay and the lists' translators.
+/// The submitting thread shared its core with whatever ran on the core's
+/// other half, and was set aside for the title's threads of higher priority.
+fn last_core_apart(sets: &[(u32, u8, u8, u8)]) -> Option<(u32, Vec<u32>, Vec<u32>)> {
+    let classes: Vec<(u32, u8)> = sets.iter().map(|s| (s.0, s.1)).collect();
+    if !fast_of(&classes).is_empty() {
+        return None;
+    }
+    let mut cores: Vec<u8> = sets.iter().map(|s| s.3).collect();
+    cores.sort_unstable();
+    cores.dedup();
+    if cores.len() < 8 {
+        return None;
+    }
+    let last = *cores.last()?;
+    let mut apart: Vec<&(u32, u8, u8, u8)> = sets.iter().filter(|s| s.3 == last).collect();
+    apart.sort_by_key(|s| s.2);
+    let primary = apart.first()?.0;
+    let rest: Vec<u32> = sets.iter().filter(|s| s.3 != last).map(|s| s.0).collect();
+    Some((primary, apart.iter().map(|s| s.0).collect(), rest))
+}
+
+/// The logical processors (group 0, a bit each) of the core kept for the
+/// submitting thread ([`place_submit_core_apart`]); 0: none kept.
+static APART: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+/// All logical processors of group 0, a bit each (set with [`APART`]).
+static EVERY: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+
+/// `mask` (processors of group 0) without those of the core kept apart: what
+/// is left of it, or, where it asked for that core alone, the processors of
+/// the same numbers among the others (the `n`th asked for, the `n`th of them,
+/// round).
+fn off_of(mask: usize, apart: usize, every: usize) -> usize {
+    let allowed = every & !apart;
+    if apart == 0 || mask & apart == 0 || allowed == 0 {
+        return mask;
+    }
+    let kept = mask & allowed;
+    if kept != 0 {
+        return kept;
+    }
+    let others: Vec<u32> = (0..usize::BITS).filter(|b| allowed >> b & 1 != 0).collect();
+    (0..usize::BITS).filter(|b| mask >> b & 1 != 0).fold(0, |m, b| m | 1 << others[b as usize % others.len()])
+}
+
+/// What the title asks for of a thread (processors of group 0), kept off the
+/// core the submitting thread has to itself ([`place_submit_core_apart`]).
+/// A thread whose processors are its own does not take the process's default
+/// sets; the title gives each of its threads such processors.
+pub(crate) fn off_the_submit_core(mask: usize) -> usize {
+    use std::sync::atomic::Ordering::Relaxed;
+    off_of(mask, APART.load(Relaxed), EVERY.load(Relaxed))
+}
+
+/// [`last_core_apart`] applied: the process's default sets are every
+/// other core's, so our threads and the drivers' run there; the title's are
+/// kept off it as they are placed ([`off_the_submit_core`]); the submitting
+/// thread takes the core's first set at the highest priority
+/// ([`keep_submit_core`]), its other half left to programs of others.
+/// `VICTORY_SUBMIT_CORE=0`: not.
+fn place_submit_core_apart() {
+    use std::sync::atomic::Ordering::{Relaxed, Release};
+    use windows_sys::Win32::System::Threading::{GetCurrentProcess, GetProcessAffinityMask, SetProcessDefaultCpuSets};
+    if submit_core_mode() == SubmitCore::Off {
+        tracing::info!("VICTORY_SUBMIT_CORE=0: the submitting thread has no core of its own");
+        return;
+    }
+    let sets = cpu_sets();
+    let Some((primary, apart, rest)) = last_core_apart(&sets) else {
+        tracing::info!("fewer than eight cores, or cores of two kinds: the submitting thread has no core of its own");
+        return;
+    };
+    let mask_of = |ids: &[u32]| sets.iter().filter(|s| ids.contains(&s.0) && u32::from(s.2) < usize::BITS).fold(0usize, |m, s| m | 1 << s.2);
+    let every = sets.iter().filter(|s| u32::from(s.2) < usize::BITS).fold(0usize, |m, s| m | 1 << s.2);
+    let (mut ours, mut all) = (0usize, 0usize);
+    // SAFETY: this process's own masks.
+    if unsafe { GetProcessAffinityMask(GetCurrentProcess(), &mut ours, &mut all) } != 0 && ours & every != every {
+        tracing::warn!(mask = %format!("{ours:#x}"), "the process was started with an affinity mask: the submitting thread has no core of its own");
+        return;
+    }
+    // SAFETY: our own process and a list of the system's own set ids.
+    if unsafe { SetProcessDefaultCpuSets(GetCurrentProcess(), rest.as_ptr(), rest.len() as u32) } == 0 {
+        tracing::warn!(error = %std::io::Error::last_os_error(), "the process's default sets could not leave a core to the submitting thread");
+        return;
+    }
+    let _ = PROCESS_SETS.set(rest.clone());
+    let _ = SUBMIT_SETS.set(apart.clone());
+    EVERY.store(every, Relaxed);
+    APART.store(mask_of(&apart), Relaxed);
+    SUBMIT_SET.store(primary, Release);
+    tracing::info!(
+        apart = %format!("{:#x}", mask_of(&apart)),
+        others = %format!("{:#x}", mask_of(&rest)),
+        submit_set = primary,
+        "the submitting thread has a core of its own; the title's threads, ours and the drivers' run on the others (VICTORY_SUBMIT_CORE=0: not)"
+    );
+}
+
 /// This PC's [`split`].
 fn halves() -> Option<&'static (Vec<u32>, Vec<u32>)> {
     static HALVES: std::sync::OnceLock<Option<(Vec<u32>, Vec<u32>)>> = std::sync::OnceLock::new();
@@ -307,6 +413,9 @@ static PLACED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::ne
 static SUBMIT_SET: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
 /// Default CPU sets actually given to the process (for tests).
 static PROCESS_SETS: std::sync::OnceLock<Vec<u32>> = std::sync::OnceLock::new();
+/// Every set of the core kept for the submitting thread ([`place_submit_core_apart`]):
+/// it takes both halves, so a thread of another program on one leaves it the other.
+static SUBMIT_SETS: std::sync::OnceLock<Vec<u32>> = std::sync::OnceLock::new();
 
 /// The whole process, the title's threads too, on the part with the larger cache ([`halves`]),
 /// unless `VICTORY_CACHE_CORES=0` or the process was started with an affinity mask.
@@ -316,6 +425,7 @@ pub(crate) fn place_process() {
     ONCE.call_once(|| {
         let Some((big, rest)) = halves() else {
             tracing::info!("no larger cache on a part of 16 logical processors or more: the process is not placed");
+            place_submit_core_apart();
             return;
         };
         let sets = cpu_sets();
@@ -463,17 +573,23 @@ pub(crate) fn keep_submit_core(what: &str) {
         THREAD_PRIORITY_HIGHEST,
     };
     keep_on_fast_cores(what);
+    let id = SUBMIT_SET.load(std::sync::atomic::Ordering::Acquire);
     let prio = match std::env::var("VICTORY_SUBMIT_PRIORITY").ok().and_then(|v| v.trim().parse::<i32>().ok()) {
         Some(p) => p.clamp(-2, 2),
-        None => if PLACED.load(std::sync::atomic::Ordering::Acquire) { THREAD_PRIORITY_HIGHEST } else { THREAD_PRIORITY_ABOVE_NORMAL },
+        None => {
+            if PLACED.load(std::sync::atomic::Ordering::Acquire) || id != 0 {
+                THREAD_PRIORITY_HIGHEST
+            } else {
+                THREAD_PRIORITY_ABOVE_NORMAL
+            }
+        }
     };
     // SAFETY: our own thread.
     unsafe { SetThreadPriority(GetCurrentThread(), prio) };
-    let id = SUBMIT_SET.load(std::sync::atomic::Ordering::Acquire);
     if id != 0 {
-        let ids = [id];
-        // SAFETY: our own thread and a valid system CPU set id.
-        if unsafe { SetThreadSelectedCpuSets(GetCurrentThread(), ids.as_ptr(), 1) } != 0 {
+        let ids: Vec<u32> = SUBMIT_SETS.get().cloned().unwrap_or_else(|| vec![id]);
+        // SAFETY: our own thread and valid system CPU set ids.
+        if unsafe { SetThreadSelectedCpuSets(GetCurrentThread(), ids.as_ptr(), ids.len() as u32) } != 0 {
             tracing::info!(what, set = id, priority = prio, "submitting thread placed on dedicated core (VICTORY_SUBMIT_CORE)");
         } else {
             tracing::warn!(what, error = %std::io::Error::last_os_error(), "could not pin submitting thread to dedicated core");
@@ -694,6 +810,139 @@ mod tests {
         let big = big_cache_of(&sets, &last_level_caches());
         assert!(big.len() < sets.len().max(1) && big.iter().all(|id| sets.iter().any(|s| s.0 == *id)));
         println!("{} logical processors, {} under the larger cache, halves: {}", sets.len(), big.len(), halves().is_some());
+    }
+
+    #[test]
+    fn the_submitting_thread_gets_the_last_core_where_there_are_eight_of_one_kind() {
+        // (id, class, logical processor, core index): two threads a core.
+        let smt = |cores: u8| (0..cores * 2).map(|i| (256 + u32::from(i), 0u8, i, i / 2 * 2)).collect::<Vec<_>>();
+        let (primary, apart, rest) = last_core_apart(&smt(8)).unwrap();
+        assert_eq!((primary, apart), (270, vec![270, 271]));
+        assert_eq!(rest, (256..270).collect::<Vec<_>>());
+        // Fewer than eight cores, or two kinds: nothing kept apart.
+        assert!(last_core_apart(&smt(6)).is_none());
+        let mut hybrid = smt(8);
+        hybrid[0].1 = 1;
+        assert!(last_core_apart(&hybrid).is_none());
+        // One thread a core: the core's one processor.
+        let single: Vec<_> = (0..8u8).map(|i| (256 + u32::from(i), 0u8, i, i)).collect();
+        assert_eq!(last_core_apart(&single).map(|c| (c.0, c.1)), Some((263, vec![263])));
+        assert!(last_core_apart(&[]).is_none());
+    }
+
+    #[test]
+    fn the_title_is_kept_off_the_core_kept_apart() {
+        let (apart, every) = (0xc000usize, 0xffffusize);
+        // Nothing kept apart, or not asked for: as asked.
+        assert_eq!(off_of(0xc000, 0, every), 0xc000);
+        assert_eq!(off_of(0x0003, apart, every), 0x0003);
+        // Asked for with others: those others.
+        assert_eq!(off_of(0xffff, apart, every), 0x3fff);
+        assert_eq!(off_of(0x6000, apart, every), 0x2000);
+        // That core alone: the same numbers among the others, round.
+        assert_eq!(off_of(0x4000, apart, every), 0x0001);
+        assert_eq!(off_of(0x8000, apart, every), 0x0002);
+        assert_eq!(off_of(0xc000, apart, every), 0x0003);
+        // Nothing else there: as asked.
+        assert_eq!(off_of(0xc000, apart, apart), 0xc000);
+    }
+
+    /// What a core of its own is worth to a thread beside busy ones, on this PC
+    /// (`VICTORY_TEST_APART=<busy threads>`; nothing without): passes of a
+    /// refresh's kind (4 MB read, compared and written) by one thread above
+    /// normal on any processor, as it was, and by one at the highest priority on
+    /// the last core with the busy ones on the others, as
+    /// [`place_submit_core_apart`] puts them.
+    #[test]
+    #[ignore]
+    fn a_core_of_its_own_beside_busy_threads() {
+        use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+        use std::time::Instant;
+        use windows_sys::Win32::System::Threading::{
+            GetCurrentThread, SetThreadPriority, SetThreadSelectedCpuSets, THREAD_PRIORITY_ABOVE_NORMAL, THREAD_PRIORITY_HIGHEST,
+        };
+        let Some(busy) = std::env::var("VICTORY_TEST_APART").ok().and_then(|v| v.trim().parse::<usize>().ok()) else { return };
+        let sets = cpu_sets();
+        let Some((_, apart_sets, rest)) = last_core_apart(&sets) else {
+            println!("no core kept apart on this PC");
+            return;
+        };
+        fn refresh_pass(title: &[u8], held: &mut [u8]) -> usize {
+            let mut changed = 0;
+            for (t, h) in title.chunks(4096).zip(held.chunks_mut(4096)) {
+                if t != &h[..] {
+                    h.copy_from_slice(t);
+                    changed += 1;
+                }
+            }
+            changed
+        }
+        // One thread's passes a second, beside `busy` threads; `apart`: on the core kept apart, the busy ones off it.
+        let run = |apart: bool, busy: usize| -> f64 {
+            let stop = std::sync::Arc::new(AtomicBool::new(false));
+            let spins = std::sync::Arc::new(AtomicU64::new(0));
+            let workers: Vec<_> = (0..busy)
+                .map(|t| {
+                    let (stop, spins, rest) = (stop.clone(), spins.clone(), rest.clone());
+                    std::thread::spawn(move || {
+                        if apart {
+                            // SAFETY: our own thread and the system's own set ids.
+                            unsafe { SetThreadSelectedCpuSets(GetCurrentThread(), rest.as_ptr(), rest.len() as u32) };
+                        }
+                        let (mut words, mut sum) = (vec![t as u64; 4 << 17], 0u64);
+                        while !stop.load(Ordering::Relaxed) {
+                            for word in words.iter_mut() {
+                                *word = word.wrapping_mul(6_364_136_223_846_793_005).wrapping_add(sum);
+                                sum ^= *word >> 7;
+                            }
+                            spins.fetch_add(1, Ordering::Relaxed);
+                        }
+                        std::hint::black_box(sum);
+                    })
+                })
+                .collect();
+            let apart_sets = apart_sets.clone();
+            let measured = std::thread::spawn(move || {
+                // SAFETY: our own thread, its priority and the system's own set ids.
+                unsafe {
+                    if apart {
+                        SetThreadPriority(GetCurrentThread(), THREAD_PRIORITY_HIGHEST);
+                        SetThreadSelectedCpuSets(GetCurrentThread(), apart_sets.as_ptr(), apart_sets.len() as u32);
+                    } else {
+                        SetThreadPriority(GetCurrentThread(), THREAD_PRIORITY_ABOVE_NORMAL);
+                    }
+                }
+                let mut title: Vec<u8> = (0..4usize << 20).map(|i| ((i * 7) >> 3) as u8).collect();
+                let mut held = vec![0u8; 4 << 20];
+                std::thread::sleep(std::time::Duration::from_millis(300));
+                let (began, mut passes) = (Instant::now(), 0u64);
+                while began.elapsed().as_secs_f64() < 2.0 {
+                    // Every other page written since the last pass.
+                    for page in (passes as usize % 2..title.len() / 4096).step_by(2) {
+                        title[page * 4096] = title[page * 4096].wrapping_add(1);
+                    }
+                    std::hint::black_box(refresh_pass(&title, &mut held));
+                    passes += 1;
+                }
+                passes as f64 / began.elapsed().as_secs_f64()
+            })
+            .join()
+            .unwrap();
+            stop.store(true, Ordering::Relaxed);
+            for w in workers {
+                w.join().unwrap();
+            }
+            measured
+        };
+        let alone = run(false, 0);
+        let shared = run(false, busy);
+        let apart = run(true, busy);
+        println!(
+            "{busy} busy threads, {} logical processors: one thread's passes a second: alone {alone:.0}; beside them as it was \
+             {shared:.0}, on a core of its own {apart:.0} ({:+.0} %)",
+            sets.len(),
+            (apart / shared - 1.0) * 100.0
+        );
     }
 
     /// With `VICTORY_TEST_PLACE=1`, for the cost tests after it in one process (`--include-ignored

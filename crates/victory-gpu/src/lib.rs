@@ -163,6 +163,14 @@ pub fn place_process() {
     cores::place_process();
 }
 
+/// For the title's thread placement: the processors it asks for (group 0, a
+/// bit each), kept off the core the submitting thread has to itself, where it
+/// has one ([`place_process`]).
+#[cfg(windows)]
+pub fn off_the_submit_core(mask: usize) -> usize {
+    cores::off_the_submit_core(mask)
+}
+
 /// For a thread of another crate below the frame's in priority (DirectStorage's): on the
 /// half the process was not placed on ([`place_process`]); nothing where it was not.
 #[cfg(windows)]

@@ -150,8 +150,12 @@ person does not spend the days again:
 | The title's own upscaler set lower (`fsrQuality` 2 -> 4) | internal resolution clearly lower | 406 ms against 400 |
 
 The last two make the point best: **lowering what the card renders changes nothing**, so
-this frame is not limited by pixel work, and the `on the GPU` figure is not pure execution
-time either — it moves with the queue.
+this frame is not limited by pixel work, and the `submitting/settling wall time` figure moves with the queue.
+Older logs label this field `on the GPU`. It uses CPU clocks and covers submission, fence
+waits and waiting for relay landings. The synchronous path includes retirement, and a
+relay landing can include CPU read-back work. For GPU command durations use a diagnostics
+build with `VICTORY_GPU_TIMING=1` on the synchronous submission path. This measures lists
+separately and can change frame pacing.
 
 ## Faults found
 
@@ -195,7 +199,7 @@ minute standing still on it. Run A with the launcher's settings, run B the same 
 | Frame | 28.4 ms | 26-29 ms |
 | `preparing` | 21.1 ms | 20-22 ms |
 | The card busy, by its own clock | 71 % | 68-87 % |
-| Draws dropped without a host pipeline | 127 a frame | 80-90 |
+| Dropped direct draws or dispatches | 127 a frame | 80-90 |
 
 The card is idle 8-9 ms of a frame, and the log names that time as "while the submitting
 thread was working (the card idle behind us)". On this card the frame is the submitting
@@ -215,7 +219,7 @@ thread's, as on the 7900 XTX.
 | Copying back (relay) | 5.2 ms | 9.1 ms |
 | Landing: merging what was fetched | 1.6 ms | 4.9 ms |
 | Landing threads waiting for the title's bytes going in | 1.1 ms | 9.5 ms |
-| Draws dropped without a host pipeline | 80-90 a frame | 1 |
+| Dropped direct draws or dispatches | 80-90 a frame | 1 |
 
 On the 7900 XTX the builder cost some 40 ms of the card a frame (`fork-ray-tracing.md`).
 On the RTX 5080 the card keeps its headroom and is still idle behind the submitting thread;
@@ -224,8 +228,9 @@ what grows is our side of title memory by address (23,810 pages, 1.5 GB in 25 ar
 with the title's ray tracing is the same problem as 30 fps without it, the submitting
 thread, plus about 10 ms of landing and copies.
 
-The 127 draws a frame dropped in run A are 1 in run B: they are passes that need the
-builder's pipelines.
+The drop count fell from 127 direct calls per frame in run A to 1 in run B.
+That is consistent with the builder supplying pipelines. The figure also includes
+other draw and dispatch rejections.
 
 ## The first minutes with the builder
 

@@ -1507,7 +1507,7 @@ impl Due {
     }
 
     /// [`Due::order`], and beside it what [`TextureQueue::checked`] said of
-    /// each when they were taken.
+    /// each when they were taken. Missing suffix entries stand for `None`.
     fn ordered(self, max: usize) -> (Vec<(u32, u64)>, Vec<Option<Checked>>) {
         if max == 0 {
             return (Vec::new(), Vec::new());
@@ -1521,10 +1521,16 @@ impl Due {
         again.sort_unstable_by_key(|e| std::cmp::Reverse(e.1));
         let cap = (again.len() + fresh.len()).min(max);
         let mut order: Vec<(u32, u64)> = Vec::with_capacity(cap);
-        let mut known: Vec<Option<Checked>> = Vec::with_capacity(cap);
-        for &(index, write, checked_pos) in &again {
+        let prefix = if checked.is_empty() {
+            0
+        } else {
+            again.iter().rposition(|e| e.2 != NO_CHECKED).map_or(0, |last| last + 1)
+        };
+        let known = again[..prefix].iter().map(|&(_, _, pos)| {
+            (pos != NO_CHECKED).then(|| checked[pos as usize])
+        }).collect();
+        for &(index, write, _) in &again {
             order.push((index, write));
-            known.push((checked_pos != NO_CHECKED).then(|| checked[checked_pos as usize]));
         }
         let need = max - order.len();
         if need > 0 && !fresh.is_empty() {
@@ -1561,7 +1567,6 @@ impl Due {
                 }
             }
         }
-        known.resize(order.len(), None);
         (order, known)
     }
 }
@@ -2758,7 +2763,8 @@ impl HostHeap {
     /// ([`TextureQueue::due`]); beside each slot what
     /// [`TextureQueue::checked`] said of it then, read in the same take of
     /// the lock (the pass asked it slot by slot, under the lock each time);
-    /// and the queue's counts ([`TextureQueue::census`]).
+    /// and the queue's counts ([`TextureQueue::census`]). The second vector
+    /// ends at the last checked slot. Later positions are implicitly unchecked.
     pub(crate) fn texture_slots_due_known(&self, frame: u64, max: usize) -> (Vec<(u32, u64)>, Vec<Option<Checked>>, [u64; 6]) {
         if max == 0 {
             let census = self.queue(super::queue_site::DUE).census(frame);
@@ -7596,13 +7602,12 @@ mod tests {
         q.later(32, w32, 2, 4);
         let (order, known) = q.due_and_census(u64::MAX).0.ordered(100);
         assert_eq!(order, q.due(u64::MAX, 100));
-        assert_eq!(known.len(), order.len());
-        for (&(index, _), knew) in order.iter().zip(&known) {
-            assert_eq!(*knew, q.checked(index));
+        for (pos, &(index, _)) in order.iter().enumerate() {
+            assert_eq!(known.get(pos).copied().flatten(), q.checked(index));
         }
         assert_eq!(known.iter().filter(|k| k.is_some()).count(), 1);
         let (order, known) = q.due_and_census(u64::MAX).0.ordered(1);
-        assert_eq!((order.len(), known.len()), (1, 1));
+        assert_eq!((order.len(), known.len()), (1, 0));
     }
 
     /// What the pass tells of several slots under one take of the lock ends
@@ -7758,7 +7763,7 @@ mod tests {
         assert_eq!(q.checked(10), None);
         let (due, known) = q.due_and_census(9).0.ordered(100);
         let pos = due.iter().position(|&(slot, _)| slot == 10).unwrap();
-        assert_eq!(known[pos], None);
+        assert_eq!(known.get(pos).copied().flatten(), None);
         check_invariants(&q);
 
         // In-place overwrite reuses slot position and clears both cold maps.
@@ -7878,7 +7883,9 @@ mod tests {
             }
         }
         for max in 0..=32 {
-            let got = mixed.due_and_census(20).0.ordered(max);
+            let (order, mut known) = mixed.due_and_census(20).0.ordered(max);
+            known.resize(order.len(), None);
+            let got = (order, known);
             let want = reference(&mixed, 20, max);
             assert_eq!(got, want, "mixed mismatch at max={max}");
         }
@@ -7889,7 +7896,9 @@ mod tests {
             fresh_only.written(200 + ((i * 7) % 23), 1, 0, false);
         }
         for max in 0..=25 {
-            let got = fresh_only.due_and_census(10).0.ordered(max);
+            let (order, mut known) = fresh_only.due_and_census(10).0.ordered(max);
+            known.resize(order.len(), None);
+            let got = (order, known);
             let want = reference(&fresh_only, 10, max);
             assert_eq!(got, want, "fresh-only mismatch at max={max}");
         }
@@ -7902,7 +7911,9 @@ mod tests {
             again_only.recheck(300 + i, w, 4, (0x8000, 4096), u64::from(i) + 1, 0, 1);
         }
         for max in 0..=17 {
-            let got = again_only.due_and_census(10).0.ordered(max);
+            let (order, mut known) = again_only.due_and_census(10).0.ordered(max);
+            known.resize(order.len(), None);
+            let got = (order, known);
             let want = reference(&again_only, 10, max);
             assert_eq!(got, want, "again-only mismatch at max={max}");
         }

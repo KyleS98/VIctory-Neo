@@ -1260,6 +1260,30 @@ fn record_upload(
     }
 }
 
+/// Whether a movie plane's fill that finds the runtime remapping title
+/// memory reads the plane whole through the kernel without waiting, and
+/// waits for the remapping to end only if a page of it is not there
+/// (`VICTORY_PLANE_NO_WAIT=0`: it always waits, as before). The fill runs
+/// on the submitting thread, and a remapping holds title memory still for
+/// as long as it maps: a page-mapping copy of the runtime's holds it across
+/// every page of its range. While a movie played and the world streamed in,
+/// the fills waited for those, 60 to 200 ms in a frame, in the 14 slowest
+/// "textures" frames of the 2026-12-02 09:43 run (with
+/// `VICTORY_TEXTURE_NO_WAIT=1`, where texture refreshes did not wait). A
+/// read through the kernel that succeeds got every byte as title memory
+/// holds it at that moment, as a read under the lock would; it fails,
+/// rather than reading something else, where a page is away.
+fn plane_unlocked() -> bool {
+    static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *ON.get_or_init(|| std::env::var_os("VICTORY_PLANE_NO_WAIT").is_none_or(|v| v != "0"))
+}
+
+/// Since the last frame-rate line, movie plane fills that found the runtime
+/// remapping title memory ([`plane_unlocked`]): read whole through the
+/// kernel without waiting, those that had to wait (a page was not there),
+/// and the microseconds those waited.
+pub(crate) static PLANE_UNLOCKED: [std::sync::atomic::AtomicU64; 3] = [const { std::sync::atomic::AtomicU64::new(0) }; 3];
+
 fn fill_plane(
     layout: &victory_formats::texture::Layout,
     at: usize,
@@ -1268,24 +1292,65 @@ fn fill_plane(
     bytes: usize,
     pitch: usize,
 ) {
-    let _pin = crate::watch::title_memory_reading();
+    use std::sync::atomic::Ordering::Relaxed;
     // SAFETY: the list owns this full upload allocation until its GPU work completes.
     let out = unsafe { std::slice::from_raw_parts_mut(dst as *mut u8, bytes) };
+    let _pin = if plane_unlocked() {
+        match crate::watch::title_memory_reading_now() {
+            Some(pin) => pin,
+            None => {
+                if read_plane(layout, at, len, out, bytes, pitch, true) {
+                    PLANE_UNLOCKED[0].fetch_add(1, Relaxed);
+                    return;
+                }
+                let started = std::time::Instant::now();
+                let pin = crate::watch::title_memory_reading();
+                PLANE_UNLOCKED[1].fetch_add(1, Relaxed);
+                PLANE_UNLOCKED[2].fetch_add(started.elapsed().as_micros() as u64, Relaxed);
+                pin
+            }
+        }
+    } else {
+        crate::watch::title_memory_reading()
+    };
+    read_plane(layout, at, len, out, bytes, pitch, false);
+}
+
+/// Reads the movie plane at `[at, at + len)` into `out` (`bytes`, rows
+/// `pitch` apart). `whole`: read through the kernel or not at all, `false`
+/// if a page is not there (the caller waits and reads again); otherwise
+/// what is not there reads as zeros.
+fn read_plane(
+    layout: &victory_formats::texture::Layout,
+    at: usize,
+    len: usize,
+    out: &mut [u8],
+    bytes: usize,
+    pitch: usize,
+    whole: bool,
+) -> bool {
     let mip = &layout.mips[0];
-    if mip.offset == 0
-        && mip.pitch as usize * layout.desc.element_bytes as usize == pitch
-        && bytes <= len
-        && crate::host::read_into(at as *const _, out)
-    {
-        return;
+    let linear = mip.offset == 0 && mip.pitch as usize * layout.desc.element_bytes as usize == pitch && bytes <= len;
+    if linear && crate::host::read_into(at as *const _, out) {
+        return true;
+    }
+    if whole && linear {
+        return false;
     }
     with_read(len, |read| {
-        crate::host::copy_mapped(read.as_mut_ptr(), at as *const u8, len, false);
+        if whole {
+            if !crate::host::read_into(at as *const u8, read) {
+                return false;
+            }
+        } else {
+            crate::host::copy_mapped(read.as_mut_ptr(), at as *const u8, len, false);
+        }
         if let Err(error) = layout.detile(read, 0, 0, out, pitch, bytes) {
             out.fill(0);
             once!("could not copy the linear plane into the list's upload buffer: {error:?}");
         }
-    });
+        true
+    })
 }
 
 /// Levels on demand: the levels a list claimed for its zeros
@@ -1462,6 +1527,60 @@ mod movie_plane_tests {
         assert!(movie_alpha_plane_format(DXGI_FORMAT_A8_UNORM));
         assert!(!movie_alpha_plane_format(DXGI_FORMAT_R8_UNORM));
         assert!(!movie_alpha_plane_format(DXGI_FORMAT_R8_UINT));
+    }
+
+    /// A movie plane's fill reads past the runtime's remapping of title
+    /// memory where the plane is all there, and waits for the remapping to
+    /// end where a page of it is away (`super::plane_unlocked`).
+    #[test]
+    fn a_plane_fill_waits_for_a_remapping_only_where_a_page_is_away() {
+        use std::sync::{Arc, mpsc};
+        use std::time::Duration;
+        use victory_formats::texture::{Desc, Dimension, Layout, Swizzle};
+        use windows_sys::Win32::System::Memory::{MEM_RELEASE, MEM_RESERVE, PAGE_READWRITE, VirtualAlloc, VirtualFree};
+        let desc = Desc {
+            dimension: Dimension::Tex2d,
+            width: 256,
+            height: 32,
+            depth: 1,
+            mips: 1,
+            element_bytes: 1,
+            block: 1,
+            samples: 1,
+            swizzle: Swizzle::LINEAR,
+        };
+        let layout = Arc::new(Layout::new(&desc).unwrap());
+        let pitch = layout.mips[0].pitch as usize;
+        let bytes = pitch * layout.mips[0].rows as usize;
+        let fill = |at: usize| {
+            let (done, wait) = mpsc::channel();
+            let layout = layout.clone();
+            std::thread::spawn(move || {
+                let mut out = vec![0xeeu8; bytes];
+                super::fill_plane(&layout, at, bytes, out.as_mut_ptr() as usize, bytes, pitch);
+                done.send(out).unwrap();
+            });
+            wait
+        };
+        let plane: Vec<u8> = (0..bytes).map(|i| (i * 7 + 3) as u8).collect();
+        let changing = crate::watch::title_memory_remapping();
+        let got = fill(plane.as_ptr() as usize)
+            .recv_timeout(Duration::from_secs(10))
+            .expect("a fill of a plane all there waited for the remapping");
+        assert_eq!(got, plane);
+        // SAFETY: a reservation of our own, never committed.
+        let away = unsafe { VirtualAlloc(std::ptr::null(), bytes, MEM_RESERVE, PAGE_READWRITE) } as usize;
+        assert_ne!(away, 0);
+        let waiting = fill(away);
+        assert!(
+            waiting.recv_timeout(Duration::from_millis(300)).is_err(),
+            "a fill of a plane with a page away did not wait for the remapping"
+        );
+        drop(changing);
+        let got = waiting.recv_timeout(Duration::from_secs(10)).expect("the fill never ended");
+        assert!(got.iter().all(|&b| b == 0), "what is not there reads as zeros");
+        // SAFETY: the reservation above, no longer read.
+        unsafe { VirtualFree(away as _, 0, MEM_RELEASE) };
     }
 }
 

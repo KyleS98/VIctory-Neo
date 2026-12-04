@@ -783,6 +783,7 @@ fn started() -> bool {
             // SAFETY: this thread's own priority.
             unsafe { SetThreadPriority(GetCurrentThread(), THREAD_PRIORITY_ABOVE_NORMAL) };
             crate::cores::keep_submit_core("victory-submit");
+            ran::note_this_thread();
             OURS.set(true);
             let ended = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| LANE.serve()));
             if ended.is_err() {
@@ -941,10 +942,68 @@ pub(super) fn present(
     STATS[AT_PRESENT].fetch_add(began.elapsed().as_micros() as u64, Relaxed);
 }
 
+/// How long the submitting thread ran on a processor: its cycles
+/// (`QueryThreadCycleTime`) against the processor's time stamp counter
+/// between two lines. What it counts as working holds waits of its own (for
+/// helpers, locks, the card) and the time it stood ready while others ran on
+/// its processor, or ran beside it on the core's other half.
+mod ran {
+    use std::sync::Mutex;
+    use std::sync::atomic::{AtomicUsize, Ordering::Relaxed};
+
+    #[link(name = "kernel32")]
+    unsafe extern "system" {
+        fn QueryThreadCycleTime(thread: *mut std::ffi::c_void, cycles: *mut u64) -> i32;
+    }
+
+    /// A handle of the submitting thread's own, to ask for its cycles; 0: none yet.
+    static THREAD: AtomicUsize = AtomicUsize::new(0);
+
+    /// On the submitting thread, once.
+    pub(super) fn note_this_thread() {
+        use windows_sys::Win32::System::Threading::{GetCurrentThreadId, OpenThread, THREAD_QUERY_LIMITED_INFORMATION};
+        // SAFETY: our own thread, opened for queries; the handle is kept for the process's life.
+        let handle = unsafe { OpenThread(THREAD_QUERY_LIMITED_INFORMATION, 0, GetCurrentThreadId()) };
+        if !handle.is_null() {
+            THREAD.store(handle as usize, Relaxed);
+        }
+    }
+
+    /// The share of the time since the last call that the thread ran (0 to
+    /// 1, about), and that time in milliseconds; `None` the first time.
+    pub(super) fn since_last() -> Option<(f64, f64)> {
+        static LAST: Mutex<Option<(u64, u64, std::time::Instant)>> = Mutex::new(None);
+        let thread = THREAD.load(Relaxed);
+        if thread == 0 {
+            return None;
+        }
+        let mut cycles = 0u64;
+        // SAFETY: a handle of ours, open for queries, and a local to fill.
+        if unsafe { QueryThreadCycleTime(thread as *mut std::ffi::c_void, &mut cycles) } == 0 {
+            return None;
+        }
+        // SAFETY: reads the time stamp counter.
+        let stamp = unsafe { core::arch::x86_64::_rdtsc() };
+        let now = std::time::Instant::now();
+        let (c0, t0, at) = LAST.lock().unwrap_or_else(|e| e.into_inner()).replace((cycles, stamp, now))?;
+        let ticks = stamp.wrapping_sub(t0);
+        (ticks != 0).then(|| ((cycles.wrapping_sub(c0) as f64 / ticks as f64).min(1.0), now.duration_since(at).as_secs_f64() * 1e3))
+    }
+}
+
 /// For the frame-rate line.
 pub(super) fn line(frames: f64) {
     let s: Vec<f64> = STATS.iter().map(|s| s.swap(0, Relaxed) as f64).collect();
     let ms = |i: usize| s[i] / 1000.0 / frames;
+    if let Some((share, wall)) = ran::since_last() {
+        tracing::info!(
+            "the submitting thread ran on a processor {:.1} ms a frame ({:.0} % of the time, by its cycles), worked {:.1} \
+             (VICTORY_SUBMIT_CORE=0: no core of its own)",
+            share * wall / frames,
+            share * 100.0,
+            ms(BUSY),
+        );
+    }
     tracing::info!(
         "submissions prepared by a thread of ours, per frame (VICTORY_ASYNC_SUBMIT): {:.1} in {:.1} presents, {:.1} in the line \
          when one was added (at most {:.0}); that thread worked {:.1} ms, and {:.2} ms more taking translated lists out of the \

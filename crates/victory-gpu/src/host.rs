@@ -605,7 +605,11 @@ pub(crate) fn references(object: &impl Interface) -> u32 {
 /// names any more (copies of windows of title memory, staging buffers,
 /// host copies of textures the title fills).
 /// `VICTORY_SWEEP=0` keeps everything, as before.
-fn sweep() {
+///
+/// `settle`: how long the submitting thread waited for the card to make a
+/// moment with nothing in the air for it (`None`: it did not), told with
+/// the sweep's own time when the two come to 8 ms or more.
+fn sweep(settle: Option<std::time::Duration>) {
     // The in-place probe and census, if asked for (`VICTORY_INPLACE_PROBE`).
     crate::inplace::tick();
     static ON: OnceLock<bool> = OnceLock::new();
@@ -641,18 +645,22 @@ fn sweep() {
     // A sweep that held a frame up says so (the long frames' lines are of the same target):
     // it runs before a submission starts, on the thread the frame waits for.
     let took = began.elapsed();
-    if took.as_millis() >= 8 {
+    let settled = settle.unwrap_or_default();
+    if (took + settled).as_millis() >= 8 {
         static SAID: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
         if SAID.fetch_add(1, Ordering::Relaxed) < 200 {
             let ms = |d: std::time::Duration| d.as_secs_f64() * 1e3;
             tracing::info!(
                 target: "victory_gpu::long_frame",
-                "the sweep of every second took {:.1} ms on the submitting thread: {:.1} before the three lettings-go (the PC's memory asked, blocks, the pipeline library), {:.1} copies of title memory, {:.1} staging of textures, {:.1} host copies of textures",
+                "the sweep of every second took {:.1} ms on the submitting thread (and {:.1} ms settling the flights for it{}): {:.1} before the three lettings-go (the PC's memory asked, blocks, the pipeline library), {:.1} copies of title memory, {:.1} staging of textures, {:.1} host copies of textures ({} looks over the textures cut short so far, VICTORY_TEXTURE_SWEEP_MS)",
                 ms(took),
+                ms(settled),
+                if settle.is_some() { "" } else { ": none, swept behind them" },
                 ms(parts[0] - began),
                 ms(shadows),
                 ms(textures - shadows),
-                ms(took - (parts[0] - began) - textures)
+                ms(took - (parts[0] - began) - textures),
+                crate::resource::WALKS_CUT.load(Ordering::Relaxed)
             );
         }
     }
@@ -839,10 +847,10 @@ pub(crate) fn log_removal_context() {
 }
 
 /// Time spent in submissions since the start, in microseconds: preparing
-/// them on the CPU (title memory copies, texture detiling), then waiting
-/// for the GPU. Never reset: the frame-rate line and the long-frame lines
-/// each take what they need as the difference from their own last sample,
-/// taken at a present.
+/// them on the CPU (title memory copies, texture detiling), then submitting
+/// or settling them on the host clock. Never reset: the frame-rate line and
+/// the long-frame lines each take what they need as the difference from
+/// their own last sample, taken at a present.
 static SUBMISSION_US: [std::sync::atomic::AtomicU64; 2] =
     [std::sync::atomic::AtomicU64::new(0), std::sync::atomic::AtomicU64::new(0)];
 
@@ -3401,11 +3409,40 @@ fn late_exact() -> bool {
 ///
 /// What is left out with it: the look whether the presented frame is black
 /// (diagnostics; it reads the frame back at once). A frame that is saved
-/// or listed is presented the old way. Once every second and a half a
-/// submission settles the flights all the same, for the sweep that lets
-/// idle host objects go (it needs nothing in the air).
+/// or listed is presented the old way. The sweep that lets idle host
+/// objects goes on behind the flights only with `VICTORY_SWEEP_AHEAD=1`
+/// ([`sweep_ahead`]); otherwise, at each `VICTORY_SWEEP_EVERY_MS` a submission
+/// settles the flights all the same for it.
 pub(crate) fn late_free_present() -> bool {
     late_stage() > 2
+}
+
+/// The sweep of [`late_free_present`] goes on with flights in the air
+/// (`VICTORY_SWEEP_AHEAD=1`; off by default): no settle to make a moment
+/// with nothing in the air for it. (Local, from foxhound 5050708d: upstream
+/// VIctory c202260d; VIctory-NVIDIA e90c7c88 has it on by default.)
+///
+/// Off by default here: on the 8 GB stand-in (an RTX 3090 Ti held to a
+/// 7,127 MB budget, Series S, where the card is at its line and the sweep
+/// comes every 1.5 s), each sweep behind the flights took 31 to 43 ms of the
+/// submitting thread against 0.4 to 2.5 ms plus 10 to 15 ms of settling
+/// before it, and two pairs of runs had 6.8 and 7.4 frames over 50 ms in a
+/// thousand against 3.2 and 4.1, at 38.0 and 37.7 frames a second against
+/// 38.6 and 38.2 (3 December).
+///
+/// That settle stood the submitting thread until the card had run all it
+/// was given: every 1.5 s while the PC's memory or the card's room is
+/// short ([`Host::sweep_every_ms`]), and in play each one was a stutter.
+///
+/// Why it holds: each part of the sweep lets go only of what no list holds
+/// (a list in the air keeps what it names until it is settled and reset;
+/// spare upload chunks are given back at a list's reset) and drops it by
+/// [`retire`], which waits for the submissions running. With
+/// `VICTORY_UPCOPY_CHECK=1` the settle stays: its look needs the card at
+/// rest.
+fn sweep_ahead() -> bool {
+    static ON: OnceLock<bool> = OnceLock::new();
+    *ON.get_or_init(|| std::env::var_os("VICTORY_SWEEP_AHEAD").is_some_and(|v| v == "1"))
 }
 
 /// The relay's first stage (`VICTORY_RELAY=1`; off by default; it turns
@@ -6861,17 +6898,27 @@ impl Host {
             if upcheck::on() {
                 upcheck::at_rest(self);
             }
-            sweep();
+            sweep(None);
+            SWEPT.store(now_ms(), Ordering::Relaxed);
+        } else if late_free_present()
+            && now_ms() > SWEPT.load(Ordering::Relaxed) + self.sweep_every_ms()
+            && sweep_ahead()
+            && !upcheck::on()
+        {
+            // Behind the flights ([`sweep_ahead`]).
+            sweep(None);
             SWEPT.store(now_ms(), Ordering::Relaxed);
         } else if late_free_present() && now_ms() > SWEPT.load(Ordering::Relaxed) + self.sweep_every_ms() {
             // With the present sent ahead nothing else brings a moment
             // with nothing in the air: one is made for the sweep.
+            let settling = std::time::Instant::now();
             self.settle(&mut submitted, WHY_SYNC);
+            let settled = settling.elapsed();
             settled_for_sweep = true;
             if upcheck::on() {
                 upcheck::at_rest(self);
             }
-            sweep();
+            sweep(Some(settled));
             SWEPT.store(now_ms(), Ordering::Relaxed);
         }
         let behind = late && flying();
@@ -10985,7 +11032,7 @@ struct Meter {
 #[derive(Default)]
 struct LongFrames {
     /// The counters as the last present found them: the submitting thread's preparing and
-    /// waiting for the card (us), copies (us, bytes), textures (us, bytes), copying back
+    /// submitting/settling (us), copies (us, bytes), textures (us, bytes), copying back
     /// (us, bytes), draws.
     seen: [u64; 9],
     usual: f32,
@@ -11036,7 +11083,7 @@ impl LongFrames {
         if std::mem::take(&mut self.after) {
             tracing::info!(
                 target: "victory_gpu::long_frame",
-                "the frame after a long one: {interval:.1} ms ({:.1} preparing, {:.1} waiting for the card, {} draws, \
+                "the frame after a long one: {interval:.1} ms ({:.1} preparing, {:.1} ms submitting/settling wall time, {} draws, \
                  {} submissions of {} lists)",
                 d[0] as f64 / 1000.0,
                 d[1] as f64 / 1000.0,
@@ -11063,7 +11110,7 @@ impl LongFrames {
         let ours = ms(d[0]) + ms(d[1]) + ms(d[6]);
         tracing::info!(
             target: "victory_gpu::long_frame",
-            "a long frame: {interval:.1} ms where {:.1} is usual: {:.1} preparing (copies {:.1} ms {:.1} MB, textures {:.1} ms              {:.1} MB), {:.1} waiting for the card, {:.1} copying back {:.1} MB, {:.1} outside the submitting thread's count;              {} draws; {} submissions of {} lists where {:.1} of {:.1} are usual; the two frames before it took {:.1} and {:.1} ms",
+            "a long frame: {interval:.1} ms where {:.1} is usual: {:.1} preparing (copies {:.1} ms {:.1} MB, textures {:.1} ms              {:.1} MB), {:.1} ms submitting/settling wall time, {:.1} copying back {:.1} MB, {:.1} outside the submitting thread's count;              {} draws; {} submissions of {} lists where {:.1} of {:.1} are usual; the two frames before it took {:.1} and {:.1} ms",
             self.usual,
             ms(d[0]),
             ms(d[2]),
@@ -11123,19 +11170,25 @@ impl Meter {
         self.since.elapsed() >= std::time::Duration::from_secs(1)
     }
 
-    /// Counts a presented frame.
-    fn frame(&mut self, hwnd: HWND) {
+    /// Counts a frame when the host accepted its present.
+    fn frame(&mut self, hwnd: HWND, accepted: bool) {
         #[cfg(feature = "diagnostics")]
-        tracing::debug!(target: "victory_gpu::frame", token = crate::frame::current(), "present");
+        tracing::debug!(target: "victory_gpu::frame", token = crate::frame::current(), accepted, "present");
         #[cfg(feature = "diagnostics")]
         crate::copystat::presented();
         #[cfg(feature = "diagnostics")]
         crate::region::frame_ends();
-        self.frames += 1;
         #[cfg(feature = "diagnostics")]
         {
             self.copy_stats_frames += 1;
         }
+        if !accepted {
+            if self.last.elapsed() >= Duration::from_secs(1) {
+                METER_FPS_TENTHS.store(0, Ordering::Relaxed);
+            }
+            return;
+        }
+        self.frames += 1;
         let now = std::time::Instant::now();
         let interval = (now - self.last).as_secs_f32() * 1000.0;
         self.intervals.push(interval);
@@ -11156,8 +11209,8 @@ impl Meter {
         METER_FPS_TENTHS.store((fps * 10.0).round() as u32, Ordering::Relaxed);
         let draws = (drawn - self.drawn) as f64 / frames;
         (self.since, self.frames, self.drawn) = (std::time::Instant::now(), 0, drawn);
-        // Of a frame, ms preparing submissions and ms waiting for the GPU.
-        let [cpu, gpu] = [0, 1].map(|i| {
+        // Of a frame, ms preparing submissions and ms submitting or settling them.
+        let [cpu, submit_settle] = [0, 1].map(|i| {
             submission[i].wrapping_sub(self.submission[i]) as f64 / 1000.0 / frames
         });
         self.submission = submission;
@@ -11266,6 +11319,16 @@ impl Meter {
                     "exact texture refreshes (uploads before a bake) that found title memory being remapped, per frame: \
                      {read:.1} read whole through the kernel without waiting, {waited:.1} waited (a page was not there) \
                      (VICTORY_EXACT_NO_WAIT=0: all wait)"
+                );
+            }
+            let [read, waited, waited_us] =
+                [0, 1, 2].map(|i| crate::texture::PLANE_UNLOCKED[i].swap(0, Ordering::Relaxed) as f64 / frames);
+            if read + waited > 0.0 {
+                tracing::info!(
+                    "movie plane fills that found title memory being remapped, per frame: {read:.1} read whole through \
+                     the kernel without waiting, {waited:.1} waited (a page was not there) for {:.2} ms \
+                     (VICTORY_PLANE_NO_WAIT=0: all wait)",
+                    waited_us / 1000.0
                 );
             }
         }
@@ -11583,11 +11646,10 @@ impl Meter {
             let [raw_srv, raw_uav] = crate::descriptor::host::raw_view_counts();
             tracing::info!(
                 "{fps:.1} fps, {ms:.1} ms/frame ({cpu:.1} preparing: copies {copy_ms:.1} ms \
-                 {copy_mb:.1} MB, textures {texture_ms:.1} ms {texture_mb:.1} MB; {gpu:.1} on the \
-                 GPU; {back_ms:.1} copying back {back_mb:.1} MB), {draws:.0} draws/frame, \
-                 dropped {dropped:.0} without a host pipeline ({making} being made) and \
-                 {indirect:.0} indirect ({left_out:.0} of all these left out on purpose: \
-                 ray-tracing passes without the structure builder); heap buffers {picked:.1} passes {picked_ms:.1} ms;                  texture slots written so far: {placed} placed, {objects} of objects; \
+                 {copy_mb:.1} MB, textures {texture_ms:.1} ms {texture_mb:.1} MB; {submit_settle:.1} ms submitting/settling \
+                 wall time; {back_ms:.1} copying back {back_mb:.1} MB), {draws:.0} draws/frame, \
+                 dropped {dropped:.0} direct draws or dispatches/frame ({making} pipeline jobs outstanding) and \
+                 {indirect:.0} ExecuteIndirect calls/frame, {left_out:.0} pipeline policy skips/frame; heap buffers {picked:.1} passes {picked_ms:.1} ms;                  texture slots written so far: {placed} placed, {objects} of objects; \
                  textures picked by index: {picked_textures} uploaded so far ({picked_mb} MB), \
                  {picked_waiting} waiting, {picked_away} passed over unmapped; depth textures with                  unordered access: {du0} made, bound as depth {du1}x, cleared as depth {du2}x,                  unordered views refused {du3}x; buffer views left null as the host would refuse them: {refused}; \
                  raw view clamp (past end, shortened, sub-dword, unaligned) since start: SRV {raw_srv:?}, UAV {raw_uav:?}",
@@ -11639,7 +11701,7 @@ impl Meter {
                 crate::copystat::log(std::mem::take(&mut self.copy_stats_frames) as f64);
                 for (why, n) in drops.iter().take(40) {
                     tracing::info!(
-                        "dropped {:.1}/frame without a host pipeline: {why}",
+                        "drop reason {:.1}/frame: {why}",
                         *n as f64 / frames
                     );
                 }
@@ -12005,14 +12067,15 @@ impl Host {
                 video,
             );
             let called = crate::streamline::present_called(&presenting);
-            let shown = p.swap_chain.Present(0, if p.presents_tearing { DXGI_PRESENT_ALLOW_TEARING } else { DXGI_PRESENT(0) });
+            let mut shown = p.swap_chain.Present(0, if p.presents_tearing { DXGI_PRESENT_ALLOW_TEARING } else { DXGI_PRESENT(0) });
             if shown.is_err() && p.presents_tearing {
                 // A white window on an RTX 5070 at 1440p (2026-11-28): presents that may tear
                 // were not shown. The rest of the run presents at the next refresh.
                 tracing::warn!(code = %shown, frame, "a present shown at once was refused; presenting at the next refresh for the rest of the run");
                 p.presents_tearing = false;
-                let _ = p.swap_chain.Present(0, DXGI_PRESENT(0));
-            } else if shown.is_err() && !p.present_refused {
+                shown = p.swap_chain.Present(0, DXGI_PRESENT(0));
+            }
+            if shown.is_err() && !p.present_refused {
                 p.present_refused = true;
                 tracing::warn!(code = %shown, frame, "a present was refused (logged once)");
             }
@@ -12020,10 +12083,11 @@ impl Host {
             crate::streamline::present_ends(presenting);
             crate::streamline::fsr::presented(&p.swap_chain, frame);
             showing.next("the frame meter");
-            p.panel.frame(p.meter.line_due());
+            let accepted = shown.is_ok();
+            p.panel.frame(accepted && p.meter.line_due());
             p.advisor.frame();
             p.menu.frame();
-            p.meter.frame(p.hwnd);
+            p.meter.frame(p.hwnd, accepted);
             showing.end();
             #[cfg(feature = "diagnostics")]
             return Some(probe.is_some_and(|b| crate::capture::black(&b)));

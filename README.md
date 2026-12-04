@@ -143,9 +143,10 @@ that changes the shaders** (the notes of such an update say so, as the one
 of 1 December did), and after a new graphics driver. `play ... --preload`
 does the same before starting the game.
 
-**After the update of 3 December, run it once more, however you ran it
-before.** That update changes the shaders (the particles' light atlas, see
-[What Neo adds](#what-neo-adds)). Also, before it, this line on its own (not
+**After updating on 3 December, run it once more, however you ran it
+before; if you updated twice that day, once more after the second.** Both
+of that day's updates change the shaders (the particles' light atlas, then
+the folded programs' lane masks; see [What Neo adds](#what-neo-adds)). Also, before it, this line on its own (not
 from `play ... --preload` or F1) translated the shaders under other settings
 than the game starts with, so the game found none of them and translated
 them all again at its first start. It now takes the game's settings for
@@ -787,6 +788,14 @@ What Neo does on top of the tree it is built on, each change measured in the
 game. The full list, with the numbers of each, is in
 [docs/neo-changes.md](docs/neo-changes.md).
 
+- **Fewer stops while new pipelines are made** (3 December, evening; Kajcsi's
+  [pull request 52](https://github.com/KyleS98/VIctory-Neo/pull/52)): a draw no
+  longer waits for a pipeline the driver has to compile, or one no free worker
+  can take; it is drawn once the pipeline is there. On an RTX 4090 driving into
+  streets not seen before, the seconds with a frame over 100 ms fell from 43 %
+  to 2.9 % with this and other changes (Kajcsi's measurement); in the prison
+  cell here, where the driver's cache is warm, nothing changed. **Run the
+  preload once more after this update.**
 - **Bars and clubs full of lit particles** (3 December; upstream's fix, by
   nyxctura; [issue 25](https://github.com/KyleS98/VIctory-Neo/issues/25)):
   on cards with 32-lane waves the particles' light atlas held the card for

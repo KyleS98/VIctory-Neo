@@ -115,11 +115,11 @@ white, as in the 8 GB session on
 The two runs saw different scenes, so their pictures are not an A/B of the
 reserve; the room lines are.
 
-A black cutscene has two causes worth telling apart. While 935 host pipelines
-were still being made, the log reported 400 to 1,685 draws a frame dropped for
-want of one, and the picture was black with subtitles; at 0 pending, about five
-minutes later, the geometry drew. That resolves itself. A texture queue with no
-room draws the geometry untextured, and needs the reserve released.
+In a black cutscene with subtitles, the log reported 935 outstanding pipeline
+jobs and 400 to 1,685 dropped direct calls per frame. The geometry drew about
+five minutes later when the job count reached zero. The drop count includes
+several kinds of rejection. A texture queue with no room draws the geometry
+untextured and needs the reserve released.
 
 ## Related work
 
