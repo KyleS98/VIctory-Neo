@@ -1926,3 +1926,12 @@ profiler, and A/B switches that flip while the game runs.
       outstanding". Pull request 90 (timeline captures) was left out: it no
       longer fits the recorder as it is now.
     - Not taken: upstream's order for the fold (`docs/wave64-folded.md`).
+    The final check of this update, on its own build: the whole workspace's
+    tests (1,569), a fresh full preload (88,610 pipelines in 902 s; the start
+    after it found every shader in the cache), and the whole launch-option
+    matrix of 2 December, one run each, with no error in any: 36.6 frames a
+    second at 2560x1440 (36.7 the night before), 30.3 at 4K (30.6), 34.4 with
+    FSR 3 frame generation (33.0), 37.1 Series S with frame generation (36.8),
+    39.5 `--s-1440` (38.5), 37.3 `--texture-max 1024` (36.6), 37.0 with the
+    memory saver (35.8), the 8 GB and 16 GB stand-ins 37.8 and 39.0 (37.0 to
+    38.8), the walk 30.7 (31.7).
