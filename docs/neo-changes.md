@@ -1962,3 +1962,26 @@ profiler, and A/B switches that flip while the game runs.
     and a sampling profile; on this PC the cell's frame is the title's own
     threads, so most of what is saved shows only where our threads and the
     title's share processors.
+
+62. **Six cores: four threads translate the title's lists, not three** (7
+    December; no new preload). From twelve logical processors on (or twelve
+    of the layer's own) at least four, so a six-core processor gets four;
+    every other count is as it was. Item 30's cut from eight to a quarter of
+    the processors was measured on six cores at full speed, where the walk's
+    long frames came from too many threads. Slower cores turn that round. A
+    stand-in for a Ryzen 5 5600 (six cores of the Ryzen 9 9950X3D at the
+    power plan's 80 % processor state, about 3.4 GHz, as long a fixed loop as
+    the 5600's; RTX 3090 Ti, 2560x1440, DLSS performance) found the three
+    translating threads busy all of every frame. The prologue's cell with
+    three, four, five and six: 25.7, 25.9 and 26.4 frames a second, 28.6 and
+    28.9, 30.2, 30.1. The walk with camera turns and frame generation, the
+    same exe, interleaved with `VICTORY_THIN_THREADS`: three 19.9 frames a
+    second with 471 frames over 50 ms in every 1,000; four 22.0 and 23.8 with
+    154 and 87; five 23.9 and 24.2 with 85 and 67 (19.4 and 279 for a second
+    three, whose PC ran short of memory, as did one with five). The same six
+    cores at full speed: 32.1 and 31.6 in the cell with three, 33.3 and 34.8
+    with four. Five did a little better again on the slow cores; it is not
+    the default until it is measured on full-speed six cores, where item 30
+    found more threads to bring more long frames
+    (`--set VICTORY_THIN_THREADS=5` to try it). The walk's screenshots are
+    no further apart across thread counts than two walks with the same.
