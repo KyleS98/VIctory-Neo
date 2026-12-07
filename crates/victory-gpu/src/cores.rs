@@ -126,6 +126,16 @@ fn own() -> Option<&'static Vec<u32>> {
 /// from the next by 26.6 and 26.0 ms, 19.9 and 19.5, 8.8. Three is a quarter
 /// of twelve; two is steadier and slower (`VICTORY_THIN_THREADS=2`).
 ///
+/// But six cores at full speed are not a six-core processor: there, three
+/// were the limit. On a stand-in with slower cores too (the same six cores at
+/// the power plan's 80 % processor state, about 3.4 GHz: as long a loop as a
+/// Ryzen 5 5600's; the prologue's cell at 2560x1440 with DLSS performance, 4
+/// December 2026) the three translating threads were busy all of a frame,
+/// and with three, four, five and six: 25.7, 25.9 and 26.4 frames a second,
+/// 28.6 and 28.9, 30.2, 30.1. The same six cores at full speed: 32.1 and 31.6
+/// with three, 33.3 and 34.8 with four. So from twelve processors on it is
+/// at least four.
+///
 /// Eight on sixteen processors of our own, beside the thread that prepares
 /// submissions, its eight helpers and the pools, were more threads than those
 /// processors run at a time: the usual frame was shorter than with the
@@ -137,14 +147,57 @@ fn own() -> Option<&'static Vec<u32>> {
 /// 36.2. The thread that prepares submissions worked 22.8 ms a frame with
 /// four where it worked 24.4.
 pub(crate) fn list_threads() -> usize {
-    let logical = std::thread::available_parallelism().map_or(32, |n| n.get());
-    list_threads_of(own().map(Vec::len), logical)
+    list_threads_of(own().map(Vec::len), logical().unwrap_or(32))
+}
+
+/// The logical processors this process may run on: those of its affinity
+/// mask where it has one narrower than the system's, else all of them
+/// (`available_parallelism`). `None` if neither says.
+///
+/// Why: on Windows `available_parallelism` counts every processor whatever
+/// the process's affinity. A process kept to twelve of a Ryzen 9 9950X3D's
+/// 32 (a stand-in for a six-core processor, or a player's own choice in a
+/// tool that sets affinities) made its pools as for 32: sixteen pipeline
+/// workers, eight helpers and four translating threads on six cores (runs
+/// t6_*, 4 December 2026). Where the mask is every processor the count is
+/// as before.
+pub(crate) fn logical() -> Option<usize> {
+    static LOGICAL: std::sync::OnceLock<Option<usize>> = std::sync::OnceLock::new();
+    *LOGICAL
+        .get_or_init(|| {
+            use windows_sys::Win32::System::Threading::{GetCurrentProcess, GetProcessAffinityMask};
+            let system = std::thread::available_parallelism().ok().map(std::num::NonZero::get);
+            let (mut ours, mut all) = (0usize, 0usize);
+            // SAFETY: this process's own masks.
+            let masks = (unsafe { GetProcessAffinityMask(GetCurrentProcess(), &mut ours, &mut all) } != 0).then_some((ours, all));
+            let logical = logical_of(system, masks);
+            if logical != system {
+                tracing::info!(
+                    logical,
+                    system,
+                    mask = %format!("{ours:#x}"),
+                    "the process may run on fewer processors than the system has: its pools are made for those"
+                );
+            }
+            logical
+        })
+}
+
+/// [`logical`] for the system's count and the process's and system's
+/// affinity masks: the process's processors where its mask leaves some of the
+/// system's out, else the system's count.
+fn logical_of(system: Option<usize>, masks: Option<(usize, usize)>) -> Option<usize> {
+    match masks {
+        Some((ours, all)) if ours != 0 && ours & all != all => Some((ours & all).count_ones() as usize),
+        _ => system,
+    }
 }
 
 /// [`list_threads`] for that many processors of our own, if any are set apart, and that many
 /// logical processors in all.
 fn list_threads_of(own: Option<usize>, logical: usize) -> usize {
-    (own.unwrap_or(logical) / 4).clamp(2, 8)
+    let n = own.unwrap_or(logical);
+    (n / 4).clamp(if n >= 12 { 4 } else { 2 }, 8)
 }
 
 /// The processors our own threads run on, where a start names them
@@ -550,7 +603,7 @@ pub(crate) fn keep_off_the_frames_cores(what: &str) {
 /// The logical processors [`keep_off_the_frames_cores`] puts a thread on: the other half where
 /// the process was placed, else all of them.
 pub(crate) fn off_the_frames_cores() -> usize {
-    placed().map_or_else(|| std::thread::available_parallelism().map_or(4, |n| n.get()), |h| h.1.len())
+    placed().map_or_else(|| logical().unwrap_or(4), |h| h.1.len())
 }
 
 /// `VICTORY_FAST_CORES`: 0: no thread asks; 1: the threads a frame waits for
@@ -747,11 +800,27 @@ mod tests {
         use super::list_threads_of;
         // Processors of our own (a Ryzen of two dies: the other die's sixteen).
         assert_eq!(list_threads_of(Some(16), 32), 4);
-        assert_eq!(list_threads_of(Some(12), 32), 3);
-        // None set apart: a quarter of all of them, two to eight.
-        for (logical, threads) in [(4, 2), (8, 2), (12, 3), (16, 4), (20, 5), (24, 6), (32, 8), (64, 8)] {
+        assert_eq!(list_threads_of(Some(12), 32), 4);
+        // None set apart: a quarter of all of them, two to eight, and four from twelve on.
+        for (logical, threads) in [(4, 2), (8, 2), (12, 4), (14, 4), (16, 4), (20, 5), (24, 6), (32, 8), (64, 8)] {
             assert_eq!(list_threads_of(None, logical), threads, "{logical}");
         }
+    }
+
+    /// A process kept to some processors counts those; one free to run on
+    /// all of them (or with no answer) counts the system's, as before.
+    #[test]
+    fn the_processors_counted_are_the_ones_the_process_may_use() {
+        use super::logical_of;
+        let all = (1usize << 32) - 1;
+        assert_eq!(logical_of(Some(32), Some((0xFFF, all))), Some(12));
+        assert_eq!(logical_of(Some(32), Some((0xFF, all))), Some(8));
+        assert_eq!(logical_of(Some(32), Some((all, all))), Some(32));
+        assert_eq!(logical_of(Some(32), None), Some(32));
+        assert_eq!(logical_of(Some(32), Some((0, all))), Some(32));
+        assert_eq!(logical_of(None, None), None);
+        // Bits outside the system's mask are not processors.
+        assert_eq!(logical_of(Some(4), Some((0xF3, 0xF))), Some(2));
     }
 
     use super::*;
