@@ -914,7 +914,7 @@ fn slow_limit() -> usize {
         if std::env::var_os("VICTORY_PIPELINE_SLOW").is_some_and(|v| v == "0") {
             usize::MAX
         } else {
-            (worker_count(None, std::thread::available_parallelism().map_or(2, |n| n.get())) / 4).max(1)
+            (worker_count(None, crate::cores::logical().unwrap_or(2)) / 4).max(1)
         }
     })
 }
@@ -1077,7 +1077,7 @@ fn workers() -> bool {
             std::env::var("VICTORY_PIPELINE_WORKERS")
                 .ok()
                 .and_then(|v| v.trim().parse().ok()),
-            std::thread::available_parallelism().map_or(2, |n| n.get()),
+            crate::cores::logical().unwrap_or(2),
             crate::residency::limited_host_ram(),
         );
         tracing::info!(workers, "pipeline workers");
