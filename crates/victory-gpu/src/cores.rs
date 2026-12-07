@@ -126,6 +126,16 @@ fn own() -> Option<&'static Vec<u32>> {
 /// from the next by 26.6 and 26.0 ms, 19.9 and 19.5, 8.8. Three is a quarter
 /// of twelve; two is steadier and slower (`VICTORY_THIN_THREADS=2`).
 ///
+/// But six cores at full speed are not a six-core processor: there, three
+/// were the limit. On a stand-in with slower cores too (the same six cores at
+/// the power plan's 80 % processor state, about 3.4 GHz: as long a loop as a
+/// Ryzen 5 5600's; the prologue's cell at 2560x1440 with DLSS performance, 4
+/// December 2026) the three translating threads were busy all of a frame,
+/// and with three, four, five and six: 25.7, 25.9 and 26.4 frames a second,
+/// 28.6 and 28.9, 30.2, 30.1. The same six cores at full speed: 32.1 and 31.6
+/// with three, 33.3 and 34.8 with four. So from twelve processors on it is
+/// at least four.
+///
 /// Eight on sixteen processors of our own, beside the thread that prepares
 /// submissions, its eight helpers and the pools, were more threads than those
 /// processors run at a time: the usual frame was shorter than with the
@@ -186,7 +196,8 @@ fn logical_of(system: Option<usize>, masks: Option<(usize, usize)>) -> Option<us
 /// [`list_threads`] for that many processors of our own, if any are set apart, and that many
 /// logical processors in all.
 fn list_threads_of(own: Option<usize>, logical: usize) -> usize {
-    (own.unwrap_or(logical) / 4).clamp(2, 8)
+    let n = own.unwrap_or(logical);
+    (n / 4).clamp(if n >= 12 { 4 } else { 2 }, 8)
 }
 
 /// The processors our own threads run on, where a start names them
@@ -789,9 +800,9 @@ mod tests {
         use super::list_threads_of;
         // Processors of our own (a Ryzen of two dies: the other die's sixteen).
         assert_eq!(list_threads_of(Some(16), 32), 4);
-        assert_eq!(list_threads_of(Some(12), 32), 3);
-        // None set apart: a quarter of all of them, two to eight.
-        for (logical, threads) in [(4, 2), (8, 2), (12, 3), (16, 4), (20, 5), (24, 6), (32, 8), (64, 8)] {
+        assert_eq!(list_threads_of(Some(12), 32), 4);
+        // None set apart: a quarter of all of them, two to eight, and four from twelve on.
+        for (logical, threads) in [(4, 2), (8, 2), (12, 4), (14, 4), (16, 4), (20, 5), (24, 6), (32, 8), (64, 8)] {
             assert_eq!(list_threads_of(None, logical), threads, "{logical}");
         }
     }
