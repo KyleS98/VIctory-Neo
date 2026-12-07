@@ -123,7 +123,7 @@ others have not been sent yet:
    2560x1440 picture (`--series-s --s-1440`), which is that console's
    lighter scene shown at the larger size.
 10. **For the title's own rays** (`VICTORY_BVH_BUILDER=1`, still off):
-    gtport646 found ([issue 3](https://github.com/KyleS98/VIctory-Neo/issues/3))
+    gtport646 found ([issue 3](https://github.com/VIctory-Neo/VIctory-Neo/issues/3))
     that one program of 64-lane waves, which sums the shader bins' offsets,
     was run as two halves each summing alone; it now takes the exact form.
     CowboyBingus's
@@ -144,7 +144,7 @@ others have not been sent yet:
 
 12. **A full card frees textures again while the PC is short of memory**
     (28 November, late;
-    [issue 7](https://github.com/KyleS98/VIctory-Neo/issues/7), reported on
+    [issue 7](https://github.com/VIctory-Neo/VIctory-Neo/issues/7), reported on
     an RX 6900 XT with 16 GB beside 32 GB of RAM). Idle textures leave the
     card by two rules: the card's own, as it nears its limit, and one for
     the PC's memory, which takes only textures whose title memory is no
@@ -216,7 +216,7 @@ others have not been sent yet:
     `VICTORY_TEXTURE_POOL=0` does (5,578 MB; 38.4 frames a second against
     37.8 with the blocks, on the Series S profile at 1280x720). That switch
     is not a default yet: it waits for a report from a card of 8 GB
-    ([issue 10](https://github.com/KyleS98/VIctory-Neo/issues/10)).
+    ([issue 10](https://github.com/VIctory-Neo/VIctory-Neo/issues/10)).
 
 15. **Keyboard and mouse for real** (29 November). The mouse aims the
     camera directly (`VICTORY_NATIVE_MOUSE=1`: MaroonCoffee's native aiming,
@@ -234,16 +234,16 @@ others have not been sent yet:
       never written and everything lit indirectly came out at half to two
       thirds. For those three programs the cap is 4,096
       (`VICTORY_LONG_LOOPS`). Found and measured by gtport646
-      ([issue 3](https://github.com/KyleS98/VIctory-Neo/issues/3)). Here:
+      ([issue 3](https://github.com/VIctory-Neo/VIctory-Neo/issues/3)). Here:
       the cell's right wall 25.5 to 35.4 of 255 and its sheets of paper
       26.0 to 37.0 (two runs each way, agreeing within 0.5), the bathroom
       of the first house from 79 to 97 over the picture; no frame rate
       changed (36.0 and 35.4 against 35.8 and 36.2 without frame
       generation; Series S 38.5 against 38.9).
-    - [12](https://github.com/KyleS98/VIctory-Neo/pull/12): the carry of
-      `s_lshl<n>_add_u32`. [13](https://github.com/KyleS98/VIctory-Neo/pull/13):
+    - [12](https://github.com/VIctory-Neo/VIctory-Neo/pull/12): the carry of
+      `s_lshl<n>_add_u32`. [13](https://github.com/VIctory-Neo/VIctory-Neo/pull/13):
       BC7 dictionary indices in BCPack, as upstream has them.
-      [14](https://github.com/KyleS98/VIctory-Neo/pull/14): the wave64 fold
+      [14](https://github.com/VIctory-Neo/VIctory-Neo/pull/14): the wave64 fold
       takes its branches by the wave, with nine smaller faults mended: 223
       of the title's wave64 programs now fold exactly on a 32-lane card
       where 213 did, none is newly refused (2,677 of 2,682 compute programs
@@ -253,7 +253,7 @@ others have not been sent yet:
       untranslated, no green, the wall's photo in every grab.
 
 17. **Two more pull requests, and options for launchers** (29 November).
-    - [19](https://github.com/KyleS98/VIctory-Neo/pull/19) (rgroenewoudt): a
+    - [19](https://github.com/VIctory-Neo/VIctory-Neo/pull/19) (rgroenewoudt): a
       buffer's size is asked through a heap handle of its own, so that AMD's
       shader compiler no longer crashes building a pipeline on an RX 9070
       (the game stopped two seconds after its start there). Checked here on
@@ -262,7 +262,7 @@ others have not been sent yet:
       after a full preload the cell (35.6 and 36.1 frames a second against
       36.0 and 35.4), the first house and the deck are unchanged. The fix
       itself is its author's to confirm: no Radeon here.
-    - [18](https://github.com/KyleS98/VIctory-Neo/pull/18) (zevorn): the
+    - [18](https://github.com/VIctory-Neo/VIctory-Neo/pull/18) (zevorn): the
       ambient probe gather runs in groups of 64 threads. Its author measured
       0.55 to 0.29 ms for the pass on an RTX 3060 Ti with bit-identical
       output; here the frame rate and the picture are the same within what
@@ -272,7 +272,7 @@ others have not been sent yet:
       read `play --help` to know what a build takes
       ([DismalWraps/VIctory-Launcher](https://github.com/DismalWraps/VIctory-Launcher)
       does), so they can now offer both.
-    - Not merged: [16](https://github.com/KyleS98/VIctory-Neo/pull/16), a cap
+    - Not merged: [16](https://github.com/VIctory-Neo/VIctory-Neo/pull/16), a cap
       on empty texture blocks under budget pressure. Held to a 7,062 MB
       budget the card ends at 7,264 MB with it and 7,268 without: the
       memory there is in blocks that are partly used, not in empty ones.
@@ -392,8 +392,8 @@ others have not been sent yet:
     the defaults such a card went over its budget at the first scene change
     and stayed there at 2 to 3 frames a second, with textures waiting as
     blurred or black squares
-    ([issue 10](https://github.com/KyleS98/VIctory-Neo/issues/10), an RX
-    6600; [issue 23](https://github.com/KyleS98/VIctory-Neo/issues/23), an
+    ([issue 10](https://github.com/VIctory-Neo/VIctory-Neo/issues/10), an RX
+    6600; [issue 23](https://github.com/VIctory-Neo/VIctory-Neo/issues/23), an
     RTX 5060). ItzAdoman found on the RX 6600 what changes that, and
     measured it: 16 to 18 frames a second in chapter 1 with textures
     loading. `victory play` now asks the card for its memory and, under
@@ -420,12 +420,12 @@ others have not been sent yet:
 
 22. **Smaller things of 29 November.**
     - **A lock let go where the base plane is presented alone**
-      ([pull request 24](https://github.com/KyleS98/VIctory-Neo/pull/24),
+      ([pull request 24](https://github.com/VIctory-Neo/VIctory-Neo/pull/24),
       Melow-code): where the two-plane composer could not be made, the
       present called itself with its own lock still held and waited for
       good; `drop` of a reference is an error in that crate from now on.
     - **The fold's late mask joins have their values**
-      ([pull request 22](https://github.com/KyleS98/VIctory-Neo/pull/22),
+      ([pull request 22](https://github.com/VIctory-Neo/VIctory-Neo/pull/22),
       Melow-code, a follow-up to 14): a join of numbers that only a later
       join of lane masks reads kept a silent zero on the paths that bring
       no value. No program of the title is known to have that shape: all
@@ -445,7 +445,7 @@ others have not been sent yet:
       measures 23 ms on average for the same sweep on an RTX 4070 SUPER and
       brings it to 2; not carried yet.
     - **One program behind a room at 6 to 12 frames a second**
-      ([issue 25](https://github.com/KyleS98/VIctory-Neo/issues/25),
+      ([issue 25](https://github.com/VIctory-Neo/VIctory-Neo/issues/25),
       thefrenchwickler, RTX 4090): the particles' light atlas
       (`ptfx_CS_lightAtlas_Sprite`, `2561af9577c47289`; folded wave64, 100
       wave-wide branches on lane masks, 88 KB of code), one dispatch of
@@ -559,7 +559,7 @@ switch (nothing pinned: 34.8; as shipped: 39.4).
       down to 144 MB, five hand-backs; the Series X profile does not fit.
       A real 16 GB PC with a page file of 24 GB ran out of commit after 1 to
       3 minutes of chapter 1
-      ([issue 26](https://github.com/KyleS98/VIctory-Neo/issues/26),
+      ([issue 26](https://github.com/VIctory-Neo/VIctory-Neo/issues/26),
       Anxwiety, RTX 4060 Ti): the process commits 25 GB on Series S and 33
       on Series X, and the hand-back frees memory, not commit.
     - **A launch that stood still about 100 s in, and the title ending
@@ -1485,7 +1485,7 @@ profiler, and A/B switches that flip while the game runs.
     The census's tests need `--features diagnostics`.
 
 49. **A package file whose bytes do not decompress is named** (2 December;
-    [issue 31](https://github.com/KyleS98/VIctory-Neo/issues/31)). A
+    [issue 31](https://github.com/VIctory-Neo/VIctory-Neo/issues/31)). A
     DirectStorage request that fails now names the file it read
     (`file=...` on the `dstorage: request failed` line; before, only the
     offset and sizes). When a zlib stream from a package file does not
@@ -1814,7 +1814,7 @@ profiler, and A/B switches that flip while the game runs.
     asked. With it the same options started and ran at 38.5 frames a second.
 
 57. **The card's memory by part, in the log** (3 December;
-    [issue 10](https://github.com/KyleS98/VIctory-Neo/issues/10)). Every
+    [issue 10](https://github.com/VIctory-Neo/VIctory-Neo/issues/10)). Every
     five seconds, beside the texture queue's room line: `the card's memory
     by part: N MB in use = ... MB texture copies + ... MB render targets and
     textures the host writes + ... MB copies of title memory + ... MB free in
@@ -1833,8 +1833,8 @@ profiler, and A/B switches that flip while the game runs.
 
 58. **The particle light atlas runs as two half-waves, with the held outside
     batch** (3 December; a new preload;
-    [issue 25](https://github.com/KyleS98/VIctory-Neo/issues/25),
-    [pull request 52](https://github.com/KyleS98/VIctory-Neo/pull/52)).
+    [issue 25](https://github.com/VIctory-Neo/VIctory-Neo/issues/25),
+    [pull request 52](https://github.com/VIctory-Neo/VIctory-Neo/pull/52)).
     `ptfx_CS_lightAtlas_Sprite` and `_Trail` are 64-lane compute programs
     with 129 registers a lane. On cards with 32-lane waves they were folded
     (two console lanes to a host lane): 258 registers a lane, past the 255 an
@@ -1875,7 +1875,7 @@ profiler, and A/B switches that flip while the game runs.
 59. **A folded program reads the joins of its lane masks** (3 December, in the
     evening's update with item 60; a new preload; upstream's b8f365ad by Peter Großmann, as
     Kajcsi fitted it to this tree in
-    [pull request 52](https://github.com/KyleS98/VIctory-Neo/pull/52)). In a
+    [pull request 52](https://github.com/VIctory-Neo/VIctory-Neo/pull/52)). In a
     folded program a lane mask joined from two paths and read after the join
     was never marked as read, so its value was not carried there; in
     Kajcsi's measurement a loop counter that hung on it never moved, and the

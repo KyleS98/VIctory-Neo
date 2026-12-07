@@ -1,0 +1,44 @@
+# Copies main from the private repository (VIctory-Neo/VIctory-Neo) to the
+# public one (KyleS98/VIctory-Neo) after every push to main.
+#
+# Code only flows this way. The push is a plain fast-forward: if anyone ever
+# commits to the public main directly, this job fails instead of overwriting
+# it, and the two have to be brought together by hand.
+#
+# The key (secret PUBLIC_SYNC_KEY) is a deploy key that can write to the public
+# repository only. In the public copy this workflow does nothing: the job only
+# runs in the private repository.
+name: Sync to the public repository
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: sync-public
+  cancel-in-progress: false
+
+jobs:
+  sync:
+    if: github.repository == 'VIctory-Neo/VIctory-Neo'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Push main to KyleS98/VIctory-Neo
+        env:
+          SYNC_KEY: ${{ secrets.PUBLIC_SYNC_KEY }}
+        run: |
+          install -m 700 -d ~/.ssh
+          printf '%s\n' "$SYNC_KEY" > ~/.ssh/sync_key
+          chmod 600 ~/.ssh/sync_key
+          # GitHub's published ed25519 host key (api.github.com/meta).
+          echo 'github.com ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIOMqqnkVzrm0SdG6UOoqKLsabgH5C9okWi0dh2l9GKJl' > ~/.ssh/known_hosts
+          export GIT_SSH_COMMAND='ssh -i ~/.ssh/sync_key -o IdentitiesOnly=yes -o StrictHostKeyChecking=yes'
+          git push git@github.com:KyleS98/VIctory-Neo.git "${GITHUB_SHA}:refs/heads/main"

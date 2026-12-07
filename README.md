@@ -1,5 +1,15 @@
 # VIctory-Neo
 
+> **We're back.** VIctory-Neo is public again: the Xbox Series build of the
+> title running natively on Windows, from your own files. The best fixes from
+> across the VIctory forks, pulled together and measured in game, change by
+> change: **33 fps at 1440p on an RTX 3090 Ti, 66 with frame generation**,
+> mirrors that reflect, and every shader translated on NVIDIA cards. Issues,
+> discussions and pull requests are open to everyone.
+>
+> Links to issues and pull requests from before 7 December lead to our private
+> repository, where collaborators can open them.
+
 **The Xbox Series build of the title, running natively on a Windows PC from
 your own files: 33 frames a second at 2560x1440 on an RTX 3090 Ti, 66 on
 screen with frame generation.**
@@ -20,7 +30,7 @@ change in the game, and keeps what holds.
 
 | | |
 |---|---|
-| **Runs** | Measured here: the boot screens, the account picker, the opening cutscene and the prologue's cell, in order; the first house and its deck from a save. Players report hours of chapter 1 and the open city ([issue 10](https://github.com/KyleS98/VIctory-Neo/issues/10), [issue 43](https://github.com/KyleS98/VIctory-Neo/issues/43)); that is not measured here. |
+| **Runs** | Measured here: the boot screens, the account picker, the opening cutscene and the prologue's cell, in order; the first house and its deck from a save. Players report hours of chapter 1 and the open city ([issue 10](https://github.com/VIctory-Neo/VIctory-Neo/issues/10), [issue 43](https://github.com/VIctory-Neo/VIctory-Neo/issues/43)); that is not measured here. |
 | **Speed** | On an RTX 3090 Ti with a Ryzen 9 9950X3D: **33 to 34** frames a second rendered and **66 to 68** shown at 2560x1440; **38 to 39** at 1920x1080 on the Series S profile. [The table](#frame-rates) has the scenes. |
 | **Picture** | Characters, hair, clothes, textures, sky, sun and shadows are drawn. Mirrors reflect. On an NVIDIA card no shader of the title is left untranslated. |
 | **Light** | The title's own ray tracing does not run fast enough yet. An estimate stands in for bounce light and reflections: rooms are lit, reflections are blurry. |
@@ -195,14 +205,14 @@ generation shows twice that.
 | Your PC | The line | What it gives, and where that was measured |
 |---|---|---|
 | **RTX 30, 40 or 50 with 12 GB or more, 8 or more cores, 32 GB of RAM** (the test PC: RTX 3090 Ti, Ryzen 9 9950X3D) | `victory.exe play <exe> --res 1440 --dlss performance --framegen 2 --fg-type fsr --smooth` | 2560x1440 from a 1280x720 scene, FSR 3 frame generation: **33 to 34 rendered, 66 to 68 shown** in the prologue's cell; about 28 in the walk with camera turns. On a 16-core Ryzen 9 add `--set VICTORY_THIN_THREADS=6`: fewer late frames in the turns here, the same speed |
-| **RTX 40 or 50, NVIDIA's own frame generation** | `victory.exe play <exe> --res 1440 --dlss performance --framegen 2` | `--framegen 2` picks DLSS frame generation by itself on these cards (`--framegen 4` on an RTX 50). Not measured here; owners of an RTX 5070 Ti report 19 to 21 rendered in the open world ([issue 39](https://github.com/KyleS98/VIctory-Neo/issues/39), [issue 43](https://github.com/KyleS98/VIctory-Neo/issues/43)) |
+| **RTX 40 or 50, NVIDIA's own frame generation** | `victory.exe play <exe> --res 1440 --dlss performance --framegen 2` | `--framegen 2` picks DLSS frame generation by itself on these cards (`--framegen 4` on an RTX 50). Not measured here; owners of an RTX 5070 Ti report 19 to 21 rendered in the open world ([issue 39](https://github.com/VIctory-Neo/VIctory-Neo/issues/39), [issue 43](https://github.com/VIctory-Neo/VIctory-Neo/issues/43)) |
 | **A 1920x1080 monitor, any RTX** | `victory.exe play <exe> --series-s --dlss quality --framegen 2 --fg-type fsr --smooth` | the Series S profile: 1920x1080 from a 1280x720 scene: **36 rendered, 72 shown** in the cell here; 38 to 39 without DLSS and frame generation (`--series-s --dlss off`) |
 | **A card with 8 GB** (RTX 3060 Ti, 4060, 4060 Ti, 5060; RX 6600, 7600) | `victory.exe play <exe> --series-s --dlss quality --smooth` (RTX) or `victory.exe play <exe> --series-s --smooth` (Radeon) | Settings for a small card are applied by themselves under 9 GB (textures held to 1024 texels a side, fewer kept back). 11 to 18 rendered in chapter 1 on an RTX 4060 Ti and an RX 6600, by their owners. Frame generation takes 1 to 2 GB of such a card: add `--framegen 2` only if textures keep up (white faces or black ground mean they do not) |
 | **Radeon, Arc or GTX** (no DLSS) | `victory.exe play <exe> --series-s --framegen 2` | AMD's own upscaler takes DLSS's place by itself, with FSR 3 frame generation: hours of play on a Radeon RX 6600 by its owner; 36.5 to 37.3 rendered here with DLSS left out. Radeon RX 9000: `--fg-type fsr4` for FSR 4, which has not run here |
-| **A processor with six cores** (Ryzen 5, Core i5) | add `--smooth` to the line for your card | Three threads translate the game's draw calls by themselves on six cores (a quarter of the logical processors). `--set VICTORY_THIN_THREADS=2` is steadier still and a little slower (measured on a stand-in). A real Ryzen 5 7500F went from 16.6 to 19.0 rendered in a heavy part of the city with a set of thread switches and a full preload ([issue 43](https://github.com/KyleS98/VIctory-Neo/issues/43), not measured here) |
+| **A processor with six cores** (Ryzen 5, Core i5) | add `--smooth` to the line for your card | Three threads translate the game's draw calls by themselves on six cores (a quarter of the logical processors). `--set VICTORY_THIN_THREADS=2` is steadier still and a little slower (measured on a stand-in). A real Ryzen 5 7500F went from 16.6 to 19.0 rendered in a heavy part of the city with a set of thread switches and a full preload ([issue 43](https://github.com/VIctory-Neo/VIctory-Neo/issues/43), not measured here) |
 | **RTX 20 or 30, more frames with a mod** | `victory.exe play <exe> --series-s --dlss quality --framegen 4 --fg-type dlss --set VICTORY_MFG_UNLOCKER=1` | someone else's mod for DLSS frame generation on these cards (`get-mfg` first; [details below](#upscaling-and-frame-generation-in-detail)): 22.5 rendered, 92 shown here; FSR 3 at 2x answers faster |
-| **A laptop** | the line for its card | The game plays on the laptop's own graphics card, not on the processor's graphics, by itself. Plug it in. Switching the graphics mode (MUX) to "discrete" in the maker's tool is not needed. On an MSI laptop it asked for the BitLocker recovery key at the next start, so have the key at hand before you switch it ([issue 46](https://github.com/KyleS98/VIctory-Neo/issues/46)) |
-| **16 GB of RAM** | `victory.exe play <exe> --series-s --dlss quality` | Not enough yet: with the old defaults a real 16 GB PC ended after a few minutes of chapter 1 whatever its page file ([what it needs](#what-it-needs)). The best chance: Resizable BAR on, a page file Windows manages (25 GB or more if you set it yourself) and nothing else open. With Resizable BAR such a PC on the Series S profile keeps up to 3 GB (a card of 12 GB or more, from 2 December) or 2 GB (an 8 GB card, from 3 December) of the game's memory out of what it runs out of; with those 2 GB set by hand, the owner of a 16 GB PC with an RTX 4060 Ti played 20 to 36 minutes ([Windows settings](#windows-settings-to-check-once), [issue 26](https://github.com/KyleS98/VIctory-Neo/issues/26)) |
+| **A laptop** | the line for its card | The game plays on the laptop's own graphics card, not on the processor's graphics, by itself. Plug it in. Switching the graphics mode (MUX) to "discrete" in the maker's tool is not needed. On an MSI laptop it asked for the BitLocker recovery key at the next start, so have the key at hand before you switch it ([issue 46](https://github.com/VIctory-Neo/VIctory-Neo/issues/46)) |
+| **16 GB of RAM** | `victory.exe play <exe> --series-s --dlss quality` | Not enough yet: with the old defaults a real 16 GB PC ended after a few minutes of chapter 1 whatever its page file ([what it needs](#what-it-needs)). The best chance: Resizable BAR on, a page file Windows manages (25 GB or more if you set it yourself) and nothing else open. With Resizable BAR such a PC on the Series S profile keeps up to 3 GB (a card of 12 GB or more, from 2 December) or 2 GB (an 8 GB card, from 3 December) of the game's memory out of what it runs out of; with those 2 GB set by hand, the owner of a 16 GB PC with an RTX 4060 Ti played 20 to 36 minutes ([Windows settings](#windows-settings-to-check-once), [issue 26](https://github.com/VIctory-Neo/VIctory-Neo/issues/26)) |
 
 **The F1 menu wins over the line.** What you choose in F1 (console profile,
 picture size, DLSS mode, frame generation and its type, frame rate cap) is
@@ -291,7 +301,7 @@ PC. `--fsr` with a mode (`native`, `quality`, `balanced`, `performance` or
 upscaler in DLSS's place on an RTX card too; `--fsr off` leaves the game's
 own upscaling. On a Radeon RX 6600 its owner ran `--fsr quality --framegen
 2` for several hours in chapter 1 with no crash
-([issue 10](https://github.com/KyleS98/VIctory-Neo/issues/10)): "much
+([issue 10](https://github.com/VIctory-Neo/VIctory-Neo/issues/10)): "much
 smoother in cutscenes and driving". One fault is known: in letterboxed
 cutscenes the black bars' edges smear into the picture while the camera
 moves. Measured here on the RTX 3090 Ti with DLSS left out, as a stand-in
@@ -593,10 +603,10 @@ Measured on 30 November and 1 December; how, and what a "stand-in" is, is in
 | | What works | Measured on |
 |---|---|---|
 | **Graphics card with 8 GB** | Series S profile. The card stays under its budget (5.1 of 8 GB) at 11 to 18 frames a second in chapter 1 | an RTX 4060 Ti and a Radeon RX 6600, by their owners; a stand-in here |
-| **A processor with six cores** | The walk with camera turns at 2560x1440 with frame generation: 27 to 28 frames a second where sixteen cores make 32 to 33, and four times the frames over 50 ms (about 200 in a minute of turns against 55). Steadier with `--smooth`. A real Ryzen 5 7500F with an RTX 5070 Ti (Series S, DLSS Quality): 16.6 in a heavy part of the city with the defaults, 19.0 with a set of thread switches and a full preload | stand-in (this PC's processor held to six cores); the 7500F by its owner ([issue 43](https://github.com/KyleS98/VIctory-Neo/issues/43)) |
+| **A processor with six cores** | The walk with camera turns at 2560x1440 with frame generation: 27 to 28 frames a second where sixteen cores make 32 to 33, and four times the frames over 50 ms (about 200 in a minute of turns against 55). Steadier with `--smooth`. A real Ryzen 5 7500F with an RTX 5070 Ti (Series S, DLSS Quality): 16.6 in a heavy part of the city with the defaults, 19.0 with a set of thread switches and a full preload | stand-in (this PC's processor held to six cores); the 7500F by its owner ([issue 43](https://github.com/VIctory-Neo/VIctory-Neo/issues/43)) |
 | **32 GB of RAM** | The heaviest settings (Series X at 2560x1440, DLSS Performance, frame generation) at 32 to 33 frames a second, as with 64 GB | stand-in |
-| **A page file large enough** | RAM and page file together have to cover what the game commits, beside everything else that is open: over a start into the cell the PC's commit rose by up to 34 GB on the Series S profile and 45 GB on Series X (2 December, with an 8, a 12 and a 24 GB card; Windows' developer mode on or off made no difference). A PC of 32 GB with a page file of under 10 GB stood still as the world loaded and closed, three runs of three, with 8 to 9.5 GB of RAM free and 0.3 to 1 GB of commit left. "System managed size" on a drive with room ([Windows settings](#windows-settings-to-check-once) has sizes for a page file you set yourself). From 1 December the start says so when it is short (a line starting `memory`, and from 2 December the size of page file that would do on that PC), and asks Windows for the room first: a page file Windows manages grows then and stays grown, so the world's load finds it (`--set VICTORY_PAGEFILE_GROW=0`: not asked). It asks for 46 GB on Series X and 35 on Series S from 2 December, 40 and 32 before, which was up to 5 GB short. A refused commit of the title's memory is asked again for up to 20 s, and said in the log, where it ended the game at once ([issue 42](https://github.com/KyleS98/VIctory-Neo/issues/42), items 43 and 52 of [docs/neo-changes.md](docs/neo-changes.md)) | a 32 GB PC with an RTX 3080, by its owner ([issue 38](https://github.com/KyleS98/VIctory-Neo/issues/38)); this PC |
-| **16 GB of RAM** | Not yet (on the Series S profile with Resizable BAR, a better chance from 2 and 3 December: below). A real 16 GB PC with an RTX 4060 Ti ran out of commit after 1 to 3 minutes of chapter 1 with a 24 GB page file; with a fixed 32 GB one commit held, and the runs ended after 2.5 to 3 minutes all the same, at the budget Windows gives the memory a card shares with the PC (half of it: 7.1 GB), which the layer's copies pass. The stand-in here (this PC with most of its memory locked away) ran the opening and the cell at 37 to 38 frames a second and could not show that limit, which follows the memory installed | the owner of the 16 GB PC ([issue 26](https://github.com/KyleS98/VIctory-Neo/issues/26)); stand-in |
+| **A page file large enough** | RAM and page file together have to cover what the game commits, beside everything else that is open: over a start into the cell the PC's commit rose by up to 34 GB on the Series S profile and 45 GB on Series X (2 December, with an 8, a 12 and a 24 GB card; Windows' developer mode on or off made no difference). A PC of 32 GB with a page file of under 10 GB stood still as the world loaded and closed, three runs of three, with 8 to 9.5 GB of RAM free and 0.3 to 1 GB of commit left. "System managed size" on a drive with room ([Windows settings](#windows-settings-to-check-once) has sizes for a page file you set yourself). From 1 December the start says so when it is short (a line starting `memory`, and from 2 December the size of page file that would do on that PC), and asks Windows for the room first: a page file Windows manages grows then and stays grown, so the world's load finds it (`--set VICTORY_PAGEFILE_GROW=0`: not asked). It asks for 46 GB on Series X and 35 on Series S from 2 December, 40 and 32 before, which was up to 5 GB short. A refused commit of the title's memory is asked again for up to 20 s, and said in the log, where it ended the game at once ([issue 42](https://github.com/VIctory-Neo/VIctory-Neo/issues/42), items 43 and 52 of [docs/neo-changes.md](docs/neo-changes.md)) | a 32 GB PC with an RTX 3080, by its owner ([issue 38](https://github.com/VIctory-Neo/VIctory-Neo/issues/38)); this PC |
+| **16 GB of RAM** | Not yet (on the Series S profile with Resizable BAR, a better chance from 2 and 3 December: below). A real 16 GB PC with an RTX 4060 Ti ran out of commit after 1 to 3 minutes of chapter 1 with a 24 GB page file; with a fixed 32 GB one commit held, and the runs ended after 2.5 to 3 minutes all the same, at the budget Windows gives the memory a card shares with the PC (half of it: 7.1 GB), which the layer's copies pass. The stand-in here (this PC with most of its memory locked away) ran the opening and the cell at 37 to 38 frames a second and could not show that limit, which follows the memory installed | the owner of the 16 GB PC ([issue 26](https://github.com/VIctory-Neo/VIctory-Neo/issues/26)); stand-in |
 | **Memory in use** | 6 to 16 GB once a scene has loaded (up to 40 GB while the world loads and the driver makes its pipelines, and with `--keep-memory`). The title's own part is about 11 GB, as on the console | this PC |
 
 What made that so:
@@ -625,7 +635,7 @@ of the PC's memory (7.1 GB of 16), and the layer's copies of the game's
 memory for the card want more than that, about 4.9 GB of it in the 6 MB
 "windows" over the game's streaming pool (measured on a real 16 GB PC with
 an RTX 4060 Ti by its owner,
-[issue 26](https://github.com/KyleS98/VIctory-Neo/issues/26)). Making those
+[issue 26](https://github.com/VIctory-Neo/VIctory-Neo/issues/26)). Making those
 windows smaller is the open work there; two quick ways were measured on
 30 November and do not do it (`docs/neo-changes.md`, item 29). Since
 2 December a PC of 16 GB with a card of 12 GB or more (and Resizable BAR)
@@ -664,7 +674,7 @@ seconds (`docs/neo-changes.md`, item 54).
   refused compute, 2,100 made; then 50,467 graphics made). The about 980
   draws a frame the frame line shows as dropped are the ray-tracing passes
   above, left out on purpose
-  ([issue 44](https://github.com/KyleS98/VIctory-Neo/issues/44)).
+  ([issue 44](https://github.com/VIctory-Neo/VIctory-Neo/issues/44)).
 - **A room is dark while no window is in the picture.** The estimate works
   from what the picture shows: with the window behind the camera the room
   gets little light, and it brightens when the camera turns.
@@ -684,7 +694,7 @@ seconds (`docs/neo-changes.md`, item 54).
   scene. The interface proper (HUD, prompts, subtitles) is a plane of its
   own and is not affected.
 - **Screens that should glow are dark** (a phone's screen in the opening).
-  By gtport646's finding ([issue 3](https://github.com/KyleS98/VIctory-Neo/issues/3))
+  By gtport646's finding ([issue 3](https://github.com/VIctory-Neo/VIctory-Neo/issues/3))
   the title scales what glows by what its rays found of the room, which
   without the rays is nothing; not confirmed in this tree.
 - **Cloth looks faceted** in some close shots (a T-shirt's folds show their
@@ -693,7 +703,7 @@ seconds (`docs/neo-changes.md`, item 54).
 - **Cards with 8 GB work** on the Series S profile (see "What it needs"
   above). With the old defaults the card went over its budget
   after a scene change, Windows paged its memory and the frame rate fell to
-  2 or 3 ([issue 10](https://github.com/KyleS98/VIctory-Neo/issues/10)).
+  2 or 3 ([issue 10](https://github.com/VIctory-Neo/VIctory-Neo/issues/10)).
   `victory play` now asks the card for its memory and starts a card under
   9 GB with settings of its own (no blocks for textures, idle textures let
   go sooner, less of the card kept back for render targets): held to a 7 GB
@@ -712,13 +722,13 @@ seconds (`docs/neo-changes.md`, item 54).
   closes, and the textures' memory did not move: not established, and not
   advised. On a 16 GB card with frame generation an owner cleared grey faces
   with `--set VICTORY_TEXTURE_ROOM_PERCENT=90`
-  ([issue 43](https://github.com/KyleS98/VIctory-Neo/issues/43)); 10 and
+  ([issue 43](https://github.com/VIctory-Neo/VIctory-Neo/issues/43)); 10 and
   12 GB are not measured here.
 - **A dark patch on a wall, in some runs: a cause found, and not yet
   counted out here.** In some runs (7 of some 55 on 28 November, 1 of 30 on
   1 December) the wall to the left of the character in the cell shows a
   dark patch with blocky edges for the whole run. gtport646 traced it
-  ([issue 3](https://github.com/KyleS98/VIctory-Neo/issues/3)) to a barrier
+  ([issue 3](https://github.com/VIctory-Neo/VIctory-Neo/issues/3)) to a barrier
   the game records on a depth texture, which the layer put on only one of
   the texture's two host twins, so that the tiled lighting could read
   material classes still being written; sub-north's fix for it is in from
@@ -758,7 +768,7 @@ seconds (`docs/neo-changes.md`, item 54).
   processors now, two to eight. `--set VICTORY_THIN_THREADS=2` is steadier
   still and slower (24.5 frames a second, 114 frames over 50 ms): worth a
   try on six cores with `--smooth`. One real six-core report so far (a
-  Ryzen 5 7500F, [issue 43](https://github.com/KyleS98/VIctory-Neo/issues/43))
+  Ryzen 5 7500F, [issue 43](https://github.com/VIctory-Neo/VIctory-Neo/issues/43))
   found its own set of thread switches faster in the city; not measured
   here yet.
 - **Frame generation adds latency** (about one rendered frame), as it does
@@ -789,7 +799,7 @@ game. The full list, with the numbers of each, is in
 [docs/neo-changes.md](docs/neo-changes.md).
 
 - **Fewer stops while new pipelines are made** (3 December, evening; Kajcsi's
-  [pull request 52](https://github.com/KyleS98/VIctory-Neo/pull/52)): a draw no
+  [pull request 52](https://github.com/VIctory-Neo/VIctory-Neo/pull/52)): a draw no
   longer waits for a pipeline the driver has to compile, or one no free worker
   can take; it is drawn once the pipeline is there. On an RTX 4090 driving into
   streets not seen before, the seconds with a frame over 100 ms fell from 43 %
@@ -797,12 +807,12 @@ game. The full list, with the numbers of each, is in
   cell here, where the driver's cache is warm, nothing changed. **Run the
   preload once more after this update.**
 - **Bars and clubs full of lit particles** (3 December; upstream's fix, by
-  nyxctura; [issue 25](https://github.com/KyleS98/VIctory-Neo/issues/25)):
+  nyxctura; [issue 25](https://github.com/VIctory-Neo/VIctory-Neo/issues/25)):
   on cards with 32-lane waves the particles' light atlas held the card for
   up to 141 ms a dispatch there (6 to 12 frames a second in a bar of
   "Welcome Home" on an RTX 4090). It now runs at half the registers: in
   clubs on an RTX 4090 the card's wait fell from 35-75 ms a frame to about
-  1 ms ([pull request 52](https://github.com/KyleS98/VIctory-Neo/pull/52)).
+  1 ms ([pull request 52](https://github.com/VIctory-Neo/VIctory-Neo/pull/52)).
   If a room is still that slow, say where on issue 25. **The first start
   after this update translates the shaders again and the driver compiles
   its pipelines again: run the preload once more.**
@@ -812,7 +822,7 @@ game. The full list, with the numbers of each, is in
   on NVIDIA cards (item 42) where Windows' developer mode is on, the only
   case in which Windows takes that switch (item 51).
 - **A PC short of memory to commit gets the room asked for at the start**
-  (1 December, [issue 42](https://github.com/KyleS98/VIctory-Neo/issues/42)):
+  (1 December, [issue 42](https://github.com/VIctory-Neo/VIctory-Neo/issues/42)):
   a page file Windows manages grows before the world loads, where the load
   used to run into the limit and close (item 43).
 - **The game no longer closes after a long stall** (1 December, upstream's
@@ -849,7 +859,7 @@ game. The full list, with the numbers of each, is in
 - **A full card frees its textures while the PC is short of memory.** On
   PCs with 32 GB or less the card's own limit was not enforced, new textures
   waited and walls stayed black
-  ([issue 7](https://github.com/KyleS98/VIctory-Neo/issues/7)).
+  ([issue 7](https://github.com/VIctory-Neo/VIctory-Neo/issues/7)).
 - **The layer's threads stopped standing in each other's way**: 30.7 to 39
   frames a second in the cell on the Series S profile, about half of it
   from where the threads run on a processor of two dies.
@@ -922,38 +932,38 @@ README, are no longer reachable on GitHub. The credits stand.)
   [pull request 1944](https://github.com/trustno1-coder/VIctory-NVIDIA/pull/1944)
   for cards of 8 GB is carried here.
 - **Anxwiety**, whose report from a 16 GB PC with an RTX 4060 Ti
-  ([issue 26](https://github.com/KyleS98/VIctory-Neo/issues/26)) showed
+  ([issue 26](https://github.com/VIctory-Neo/VIctory-Neo/issues/26)) showed
   that the card held and commit did not, with the table to prove it;
   **thefrenchwickler**, who found the one program behind a room at 6 to 12
-  frames a second ([issue 25](https://github.com/KyleS98/VIctory-Neo/issues/25));
+  frames a second ([issue 25](https://github.com/VIctory-Neo/VIctory-Neo/issues/25));
   and **101Leafy**, **Brazzo978**, **ghptc** and **OGShotz**, whose changes
   to that tree's write watch and copies (its pull requests 2834, 2971, 2795
   and 2116) are carried here.
 - **Melow-code**, for seven pull requests here (the last two:
-  [24](https://github.com/KyleS98/VIctory-Neo/pull/24), a lock the present
+  [24](https://github.com/VIctory-Neo/VIctory-Neo/pull/24), a lock the present
   kept and waited for, and
-  [22](https://github.com/KyleS98/VIctory-Neo/pull/22), the fold's late
+  [22](https://github.com/VIctory-Neo/VIctory-Neo/pull/22), the fold's late
   mask joins): two flags of the scalar
-  instructions ([8](https://github.com/KyleS98/VIctory-Neo/pull/8), after
-  TaynanGT's in Vice-Tay, and [12](https://github.com/KyleS98/VIctory-Neo/pull/12)),
-  BC7 indices in BCPack ([13](https://github.com/KyleS98/VIctory-Neo/pull/13)),
-  ten faults of the wave64 fold ([14](https://github.com/KyleS98/VIctory-Neo/pull/14)),
+  instructions ([8](https://github.com/VIctory-Neo/VIctory-Neo/pull/8), after
+  TaynanGT's in Vice-Tay, and [12](https://github.com/VIctory-Neo/VIctory-Neo/pull/12)),
+  BC7 indices in BCPack ([13](https://github.com/VIctory-Neo/VIctory-Neo/pull/13)),
+  ten faults of the wave64 fold ([14](https://github.com/VIctory-Neo/VIctory-Neo/pull/14)),
   and the list of the five fixes of that
-  tree Neo was missing most ([9](https://github.com/KyleS98/VIctory-Neo/pull/9):
+  tree Neo was missing most ([9](https://github.com/VIctory-Neo/VIctory-Neo/pull/9):
   the trees' culling, the transmission tiles, the faces, the ambient depth,
   the depth planes' views; their authors are EspressU, xss3009,
   Victorywillbeours222, JoeY54 and ghptc). **ZBZD-p**, whose precompile
   filter came here twice, through that tree and as
-  [pull request 4](https://github.com/KyleS98/VIctory-Neo/pull/4).
+  [pull request 4](https://github.com/VIctory-Neo/VIctory-Neo/pull/4).
 - **blazko88700**, whose log and clip from a Radeon RX 6900 XT
-  ([issue 7](https://github.com/KyleS98/VIctory-Neo/issues/7)) showed the
+  ([issue 7](https://github.com/VIctory-Neo/VIctory-Neo/issues/7)) showed the
   card that never freed its textures, and **Luca121**, who found and fixed
   the same fault in that tree at the same time
   ([1772](https://github.com/trustno1-coder/VIctory-NVIDIA/pull/1772)).
   **PACDevX** and **ItzAdoman** for measured reports from an RTX 3090 and a
   Radeon RX 6600; ItzAdoman also found, switch by switch, the settings that
   cards of 8 GB now start with
-  ([issue 10](https://github.com/KyleS98/VIctory-Neo/issues/10)).
+  ([issue 10](https://github.com/VIctory-Neo/VIctory-Neo/issues/10)).
 - **AwkGrep256**, whose host FidelityFX upscaler and FSR 4 frame generation
   in that tree
   ([c2717306](https://github.com/trustno1-coder/VIctory-NVIDIA/commit/c2717306aae8a726db960ed869c55819ba6c492b),
