@@ -1,6 +1,7 @@
 # Removes scam posts: fake "GTA 6 PC port download" guides and "crash fix" downloads (malware),
-# and the made-up "no viruses, just works" replies under them. A post is scored by the rules
-# below; 3 or more is removed. The repository's owner, members and collaborators are never touched.
+# the made-up "no viruses, just works" replies under them, and "paste this into PowerShell" fixes
+# that download a program and run it. A post is scored by the rules below; 3 or more is removed.
+# The repository's owner, members and collaborators are never touched.
 #
 # An issue is deleted when the SPAM_DELETE_TOKEN secret holds a token of an admin of this
 # repository (a classic token with the repo scope: GitHub lets only admins delete issues).
@@ -37,11 +38,19 @@ jobs:
               [1, /\bjust finished downloading\b|\bno bs\b|\bworks? (perfectly|great),? thanks?\b/i],
               [1, /\b(run|ran|launch|use) the attached\b|\battached (helper|fix|tool|patch)\b|\b(helper|fixer|patcher)\b.{0,60}\b(once|before launching)\b/i],
               [1, /(mediafire|mega\.nz|gofile|pixeldrain|anonfiles)\S*\.(zip|rar|7z|exe|msi|scr|bat)\b/i],
+              // Commands that download something and run it: each is enough on its own.
+              [3, /\b(iex|invoke-expression|scriptblock\]::create)\b[\s\S]{0,250}\b(irm|iwr|curl|wget|invoke-restmethod|invoke-webrequest|downloadstring|downloaddata|webclient)\b/i],
+              [3, /\b(irm|iwr|curl|wget|invoke-restmethod|invoke-webrequest|downloadstring|downloaddata|webclient)\b[\s\S]{0,250}(\b(iex|invoke-expression|scriptblock\]::create)\b|\|\s*(cmd|powershell|pwsh)\b)/i],
+              [3, /\b(irm|iwr|invoke-restmethod|invoke-webrequest|downloadfile|start-bitstransfer)\b[\s\S]{0,250}\b(start-process|saps|invoke-item|msiexec)\b/i],
+              [3, /\b(powershell|pwsh)\b[^\n]{0,200}\s-e(c|n[a-z]*)?\s+["']?[a-z0-9+\/=]{40}/i],
+              [3, /\bmshta(\.exe)?["']?\s+["']?[^\s"'.:\/]*[.:\/][^\s"']|\b(msiexec|regsvr32)\b[^\n]{0,80}https?:|\bcertutil\b[^\n]{0,80}-urlcache|\bbitsadmin\b[^\n]{0,80}\/transfer/i],
             ];
             // RULES-END
             const score = (title, body) => {
               const text = `${title || ''}\n${body || ''}`;
-              return RULES.reduce((s, [points, re]) => s + (re.test(text) ? points : 0), 0);
+              // PowerShell skips a ` and cmd a ^ inside a command's name, so look without them too.
+              const bare = text.replace(/[`^]/g, '');
+              return RULES.reduce((s, [points, re]) => s + (re.test(text) || re.test(bare) ? points : 0), 0);
             };
             const { owner, repo } = context.repo;
             const p = context.payload;
