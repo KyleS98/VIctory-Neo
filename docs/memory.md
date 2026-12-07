@@ -17,8 +17,8 @@ the owner of the real thing measured, it says so.
 | | What was measured | On what |
 |---|---|---|
 | **A card with 8 GB** | Stays under its budget: 6.3 GB in use where it was 7.4 GB (358 MB over) | stand-in |
-| | 5.1 of 8 GB in use; 11 to 17 frames a second in chapter 1 (Series S, DLSS Quality) | RTX 4060 Ti, by its owner ([issue 26](https://github.com/KyleS98/VIctory-Neo/issues/26)) |
-| | 16 to 18 frames a second in chapter 1 (Series S, 720p) | Radeon RX 6600, by its owner ([issue 10](https://github.com/KyleS98/VIctory-Neo/issues/10)) |
+| | 5.1 of 8 GB in use; 11 to 17 frames a second in chapter 1 (Series S, DLSS Quality) | RTX 4060 Ti, by its owner ([issue 26](https://github.com/VIctory-Neo/VIctory-Neo/issues/26)) |
+| | 16 to 18 frames a second in chapter 1 (Series S, 720p) | Radeon RX 6600, by its owner ([issue 10](https://github.com/VIctory-Neo/VIctory-Neo/issues/10)) |
 | **A PC with 32 GB** | The heaviest settings (Series X at 2560x1440, DLSS Performance, frame generation) at 32 to 33 frames a second, the same as with 64 GB | stand-in, 26 GB free at the start |
 | **A PC with 16 GB** | The Series S profile at 37 to 38 frames a second through the opening and the cell, the same as with 64 GB; free memory went down to 144 MB | stand-in, 12 to 13 GB free at the start, with a page file of 60 GB |
 | | Ran out of *commit* after 1 to 3 minutes of chapter 1, with a page file of 24 GB | 16 GB PC, by its owner (issue 26) |

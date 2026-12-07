@@ -121,7 +121,7 @@ save (11 %, game version 01.002.001) loaded as it was. Noamb15's converter
 (below) rewrites that field and the code with the title's key, and reports
 real PS5 saves loaded that way. If the game lists your save and then says
 "Couldn't load", please say so in an
-[issue](https://github.com/KyleS98/VIctory-Neo/issues): that would be the
+[issue](https://github.com/VIctory-Neo/VIctory-Neo/issues): that would be the
 case in which the field matters after all.
 
 ## Another tool, and the way back to the PS5
