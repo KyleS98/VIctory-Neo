@@ -128,9 +128,11 @@ fn own() -> Option<&'static Vec<u32>> {
 ///
 /// But six cores at full speed are not a six-core processor: there, three
 /// were the limit. On a stand-in with slower cores too (the same six cores at
-/// the power plan's 80 % processor state, about 3.4 GHz: as long a loop as a
-/// Ryzen 5 5600's; the prologue's cell at 2560x1440 with DLSS performance, 4
-/// December 2026) the three translating threads were busy all of a frame,
+/// the power plan's 80 % processor state, about 3.4 GHz, where a fixed loop takes
+/// 1.5 to 1.6 times as long as at full speed: meant to be near a Ryzen 5 5600,
+/// not measured against one; the prologue's cell at 2560x1440 with DLSS
+/// performance, 4 December 2026) the three translating threads were busy all
+/// of a frame,
 /// and with three, four, five and six: 25.7, 25.9 and 26.4 frames a second,
 /// 28.6 and 28.9, 30.2, 30.1. The same six cores at full speed: 32.1 and 31.6
 /// with three, 33.3 and 34.8 with four. So from twelve processors on it is
