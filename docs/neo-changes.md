@@ -1969,9 +1969,11 @@ profiler, and A/B switches that flip while the game runs.
     every other count is as it was. Item 30's cut from eight to a quarter of
     the processors was measured on six cores at full speed, where the walk's
     long frames came from too many threads. Slower cores turn that round. A
-    stand-in for a Ryzen 5 5600 (six cores of the Ryzen 9 9950X3D at the
-    power plan's 80 % processor state, about 3.4 GHz, as long a fixed loop as
-    the 5600's; RTX 3090 Ti, 2560x1440, DLSS performance) found the three
+    stand-in for a slower six-core processor (six cores of the Ryzen 9
+    9950X3D at the power plan's 80 % processor state, about 3.4 GHz, where a
+    fixed loop takes 1.5 to 1.6 times as long as at full speed; meant to be
+    near a Ryzen 5 5600, not measured against one; RTX 3090 Ti, 2560x1440,
+    DLSS performance) found the three
     translating threads busy all of every frame. The prologue's cell with
     three, four, five and six: 25.7, 25.9 and 26.4 frames a second, 28.6 and
     28.9, 30.2, 30.1. The walk with camera turns and frame generation, the
