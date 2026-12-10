@@ -1987,3 +1987,28 @@ profiler, and A/B switches that flip while the game runs.
     found more threads to bring more long frames
     (`--set VICTORY_THIN_THREADS=5` to try it). The walk's screenshots are
     no further apart across thread counts than two walks with the same.
+
+63. **The newer resource description is 64 bytes, as Direct3D's is** (9
+    December). `GetResourceAllocationInfo2` (device method 0x360) took its
+    descriptions as the plain description (56 bytes, with 4 of padding after
+    `flags`) followed by the sampler feedback mip region: 72 bytes. Direct3D's
+    `D3D12_RESOURCE_DESC1` puts the mip region right after `flags` (byte 52)
+    and is 64. With one description the answer was right, the leading fields
+    lining up; with two or more, every description after the first was read
+    from the wrong place, eight bytes further on for each, and the read ran
+    8 x count bytes past the title's array. The fields are flat now, with
+    compile-time checks of their places (flags 48, mip region 52, size 64),
+    and a test that packs two descriptions 64 bytes apart (a buffer and a BC1
+    texture) with mip words no field has. Found by reading macbox-gdk
+    (srt54558/macbox-gdk, a macOS project from the same code,
+    GPL-3.0-or-later), whose commit 6514d02 fixes the same stride; the layout
+    is Direct3D's, so the two come out alike. Not known: whether the title
+    ever asks with two or more descriptions at once. The same commit's change
+    to the BC7 dictionary reading is already in Neo (the table reader takes
+    all 32 words; its test is checked against Microsoft's decoder). Checked at
+    2560x1440, DLSS performance, the prologue's cell, full speed, interleaved
+    with main: 36.5 and 36.8 frames a second on main, 36.5 and 36.6 with the
+    change (36.7 in its warm-up); no errors; the screenshots no further apart
+    than two runs of one exe (the largest region of a 4x3 brightness grid
+    differs by 1.6 of 255 between main and the change, 0.3 and 1.7 between
+    runs of the same exe).
